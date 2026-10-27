@@ -21,12 +21,25 @@ package com.sk89q.worldedit.fabric;
 
 import com.sk89q.worldedit.util.PropertiesConfiguration;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 public class FabricConfiguration extends PropertiesConfiguration {
 
     public boolean creativeEnable = false;
     public boolean cheatMode = false;
+
+    /** Capture block entities in history snapshots. */
+    public boolean historyTiles = true;
+    /** Capture biomes in history snapshots. */
+    public boolean historyBiomes = true;
+    /** Capture entities in history snapshots. Expensive; disabled by default. */
+    public boolean historyEntities = false;
+    /** Skip entity creation when the UUID already exists. */
+    public boolean historyEntityUuidSkip = true;
 
     public FabricConfiguration(FabricWorldEdit mod) {
         super(mod.getWorkingDir().resolve("worldedit.properties"));
@@ -36,6 +49,23 @@ public class FabricConfiguration extends PropertiesConfiguration {
     protected void loadExtra() {
         creativeEnable = getBool("use-in-creative", false);
         cheatMode = getBool("cheat-mode", false);
+        historyTiles = getBool("history.tiles", true);
+        historyBiomes = getBool("history.biomes", true);
+        historyEntities = getBool("history.entities", false);
+        historyEntityUuidSkip = getBool("history.entity-uuid-skip", true);
+    }
+
+    /**
+     * Persists one boolean so in-game toggles survive a restart.
+     * PropertiesConfiguration has no public save method, so write the store atomically.
+     */
+    public void saveBoolean(String key, boolean value) {
+        properties.setProperty(key, Boolean.toString(value));
+        try (OutputStream out = Files.newOutputStream(path.toPath())) {
+            properties.store(out, "FAWE Fabric configuration");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Override

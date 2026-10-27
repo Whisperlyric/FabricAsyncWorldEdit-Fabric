@@ -13,26 +13,46 @@ package com.sk89q.worldedit.fabric;
 
 import com.fastasyncworldedit.core.extent.processor.heightmap.HeightMapType;
 import com.fastasyncworldedit.core.nbt.FaweCompoundTag;
+import com.fastasyncworldedit.core.queue.IChunkGet;
 import com.fastasyncworldedit.core.queue.IChunkSet;
 import com.fastasyncworldedit.core.queue.IQueueExtent;
 import com.fastasyncworldedit.core.queue.implementation.blocks.CharGetBlocks;
 import com.sk89q.worldedit.entity.Entity;
+import com.sk89q.worldedit.fabric.internal.FabricEntity;
+import com.sk89q.worldedit.fabric.internal.NBTConverter;
 import com.sk89q.worldedit.math.BlockVector3;
+import com.sk89q.worldedit.util.concurrency.LazyReference;
 import com.sk89q.worldedit.world.biome.BiomeType;
 import com.sk89q.worldedit.world.block.BaseBlock;
 import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockTypesCache;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.EntityProcessor;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
+import org.enginehub.linbus.tree.LinCompoundTag;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,11 +68,36 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class FabricChunkGet extends CharGetBlocks {
     private final LevelChunk chunk;
+    /**
+     * Immutable copy of the section data captured by {@link #setCreateCopy(boolean)}.
+     * A null section means the entire section was air at capture time.
+     */
+    private char[][] snapshotBlocks;
+    /** 4x4x4 biome entries per section; null section means the section was not captured. */
+    private BiomeType[][] snapshotBiomes;
+    /** Block entities at capture time. Keys are absolute world positions. */
+    private Map<BlockVector3, FaweCompoundTag> snapshotTiles;
+    /** Entities at capture time, keyed by UUID. */
+    private Map<UUID, FaweCompoundTag> snapshotEntities;
     private boolean createCopy;
 
     public FabricChunkGet(LevelChunk chunk) {
+        this(chunk, null, null, null, null);
+    }
+
+    private FabricChunkGet(
+            LevelChunk chunk,
+            @Nullable char[][] snapshotBlocks,
+            @Nullable BiomeType[][] snapshotBiomes,
+            @Nullable Map<BlockVector3, FaweCompoundTag> snapshotTiles,
+            @Nullable Map<UUID, FaweCompoundTag> snapshotEntities
+    ) {
         super(chunk.getMinY() >> 4, chunk.getMaxY() >> 4);
         this.chunk = chunk;
+        this.snapshotBlocks = snapshotBlocks;
+        this.snapshotBiomes = snapshotBiomes;
+        this.snapshotTiles = snapshotTiles;
+        this.snapshotEntities = snapshotEntities;
     }
 
     // FAWE chunk-API convention: x/z are CHUNK-LOCAL (0..15) and y is WORLD.
@@ -60,9 +105,17 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public char[] load(int layer) {
-        // History/undo captures read the applied layers through load(); the parent
-        // would hand back an empty air-filled array, so fill it from the live chunk.
         char[] data = super.load(layer);
+        if (snapshotBlocks != null) {
+            // The snapshot is authoritative: a null section means "air at capture time".
+            // Falling through to the live chunk here would read the post-edit state,
+            // which made large edits record "before == after" for formerly-air sections.
+            char[] snapshot = copySection(layer);
+            if (snapshot != null) {
+                System.arraycopy(snapshot, 0, data, 0, 4096);
+            }
+            return data;
+        }
         int offset = layer - getMinSectionPosition();
         LevelChunkSection[] sections = chunk.getSections();
         if (offset < 0 || offset >= sections.length) {
@@ -81,13 +134,52 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     @Override
+    public char[] loadIfPresent(int layer) {
+        if (snapshotBlocks != null) {
+            char[] snapshot = copySection(layer);
+            return snapshot != null ? snapshot : super.load(layer);
+        }
+        return super.loadIfPresent(layer);
+    }
+
+    @Nullable
+    private char[] copySection(int layer) {
+        if (snapshotBlocks == null) {
+            return null;
+        }
+        int offset = layer - getMinSectionPosition();
+        if (offset < 0 || offset >= snapshotBlocks.length || snapshotBlocks[offset] == null) {
+            return null;
+        }
+        return Arrays.copyOf(snapshotBlocks[offset], 4096);
+    }
+
+    @Override
     public BlockState getBlock(int x, int y, int z) {
+        if (snapshotBlocks != null) {
+            int offset = (y >> 4) - getMinSectionPosition();
+            if (offset < 0 || offset >= snapshotBlocks.length || snapshotBlocks[offset] == null) {
+                return BlockTypesCache.states[BlockTypesCache.ReservedIDs.AIR];
+            }
+            char[] section = snapshotBlocks[offset];
+            int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
+            return BlockTypesCache.states[section[index]];
+        }
         BlockPos pos = new BlockPos(baseX() + x, y, baseZ() + z);
         return FabricAdapter.adapt(chunk.getBlockState(pos));
     }
 
     @Override
     public BaseBlock getFullBlock(int x, int y, int z) {
+        if (snapshotBlocks != null) {
+            if (snapshotTiles != null) {
+                FaweCompoundTag tag = snapshotTiles.get(BlockVector3.at(baseX() + x, y, baseZ() + z));
+                if (tag != null) {
+                    return getBlock(x, y, z).toBaseBlock(LazyReference.from(tag::linTag));
+                }
+            }
+            return getBlock(x, y, z).toBaseBlock();
+        }
         BlockPos pos = new BlockPos(baseX() + x, y, baseZ() + z);
         BlockEntity blockEntity = chunk.getBlockEntity(pos);
         if (blockEntity != null) {
@@ -98,7 +190,15 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public BiomeType getBiomeType(int x, int y, int z) {
-        return FabricAdapter.adapt(chunk.getNoiseBiome(x >> 2, y >> 2, z >> 2).value());
+        if (snapshotBiomes != null) {
+            int offset = (y >> 4) - getMinSectionPosition();
+            if (offset >= 0 && offset < snapshotBiomes.length && snapshotBiomes[offset] != null) {
+                int index = ((y & 15) >> 2) << 4 | ((z & 15) >> 2) << 2 | ((x & 15) >> 2);
+                return snapshotBiomes[offset][index];
+            }
+        }
+        return FabricAdapter.adapt(
+                chunk.getNoiseBiome((baseX() + x) >> 2, y >> 2, (baseZ() + z) >> 2).value());
     }
 
     @Override
@@ -211,12 +311,42 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public FaweCompoundTag entity(UUID uuid) {
-        return null;
+        if (uuid == null) {
+            return null;
+        }
+        if (snapshotEntities != null) {
+            return snapshotEntities.get(uuid);
+        }
+        var nmsEntity = chunk.getLevel().getEntity(uuid);
+        if (nmsEntity == null || !inChunk(nmsEntity)) {
+            return null;
+        }
+        var state = new FabricEntity(nmsEntity).getState();
+        return state == null ? null : FaweCompoundTag.of(state.getNbt());
     }
 
     @Override
     public Set<Entity> getFullEntities() {
-        return Collections.emptySet();
+        Set<Entity> result = new HashSet<>();
+        for (var nmsEntity : chunkEntities()) {
+            result.add(new FabricEntity(nmsEntity));
+        }
+        return Collections.unmodifiableSet(result);
+    }
+
+    private List<net.minecraft.world.entity.Entity> chunkEntities() {
+        AABB box = new AABB(
+                baseX(), chunk.getMinY(), baseZ(),
+                baseX() + 16, chunk.getMaxY(), baseZ() + 16);
+        return chunk.getLevel().getEntities(
+                (net.minecraft.world.entity.Entity) null,
+                box,
+                this::inChunk);
+    }
+
+    private boolean inChunk(net.minecraft.world.entity.Entity entity) {
+        BlockPos pos = entity.blockPosition();
+        return (pos.getX() >> 4) == chunk.getPos().x() && (pos.getZ() >> 4) == chunk.getPos().z();
     }
 
     @Override
@@ -227,7 +357,157 @@ public final class FabricChunkGet extends CharGetBlocks {
     @Override
     public int setCreateCopy(boolean createCopy) {
         this.createCopy = createCopy;
+        if (createCopy) {
+            if (snapshotBlocks == null) {
+                snapshotBlocks = captureBlocks();
+            }
+            if (historyTilesEnabled()) {
+                if (snapshotTiles == null) {
+                    snapshotTiles = captureTiles();
+                }
+            } else {
+                snapshotTiles = Collections.emptyMap();
+            }
+            if (historyBiomesEnabled()) {
+                if (snapshotBiomes == null) {
+                    snapshotBiomes = captureBiomes();
+                }
+            } else {
+                snapshotBiomes = new BiomeType[0][];
+            }
+            if (historyEntitiesEnabled()) {
+                if (snapshotEntities == null) {
+                    snapshotEntities = captureEntities();
+                }
+            } else {
+                snapshotEntities = Collections.emptyMap();
+            }
+        }
         return 0;
+    }
+
+    private static FabricConfiguration config() {
+        return FabricWorldEdit.inst == null ? null : FabricWorldEdit.inst.getConfig();
+    }
+
+    private static boolean historyTilesEnabled() {
+        FabricConfiguration config = config();
+        return config == null || config.historyTiles;
+    }
+
+    private static boolean historyBiomesEnabled() {
+        FabricConfiguration config = config();
+        return config == null || config.historyBiomes;
+    }
+
+    private static boolean historyEntitiesEnabled() {
+        FabricConfiguration config = config();
+        return config != null && config.historyEntities;
+    }
+
+    /**
+     * Returns the immutable pre-edit snapshot captured by {@link #setCreateCopy(boolean)}.
+     *
+     * <p>FAWE calls this from {@code ChunkHolder}'s post-processor. The default
+     * {@link IChunkGet#getCopy(int)} returns {@code null}, which is what made
+     * {@code AbstractChangeSet.processSet} fail on {@code get.tiles()}.</p>
+     */
+    @Override
+    public IChunkGet getCopy(int key) {
+        if (snapshotBlocks == null) {
+            // Fallback for callers that did not request a copy first. This is
+            // still better than returning null, but history should call
+            // setCreateCopy(true) before applying the chunk.
+            snapshotBlocks = captureBlocks();
+            snapshotBiomes = historyBiomesEnabled() ? captureBiomes() : new BiomeType[0][];
+            snapshotTiles = historyTilesEnabled() ? captureTiles() : Collections.emptyMap();
+            snapshotEntities = historyEntitiesEnabled() ? captureEntities() : Collections.emptyMap();
+        }
+        return new FabricChunkGet(chunk, snapshotBlocks, snapshotBiomes, snapshotTiles, snapshotEntities);
+    }
+
+    /**
+     * Captures all non-air sections before a write. The arrays are treated as
+     * immutable afterwards; {@link #getBlock(int, int, int)} and
+     * {@link #load(int)} read from the snapshot when it is present.
+     */
+    private char[][] captureBlocks() {
+        LevelChunkSection[] sections = chunk.getSections();
+        char[][] snapshot = new char[sections.length][];
+        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+            LevelChunkSection section = sections[sectionIndex];
+            if (section == null || section.hasOnlyAir()) {
+                continue;
+            }
+            char[] data = new char[4096];
+            for (int i = 0; i < 4096; i++) {
+                BlockState state = FabricAdapter.adapt(
+                        section.getBlockState(i & 15, (i >> 8) & 15, (i >> 4) & 15));
+                data[i] = state.getOrdinalChar();
+            }
+            snapshot[sectionIndex] = data;
+        }
+        return snapshot;
+    }
+
+    private BiomeType[][] captureBiomes() {
+        LevelChunkSection[] sections = chunk.getSections();
+        BiomeType[][] snapshot = new BiomeType[sections.length][];
+        int minSection = getMinSectionPosition();
+        int baseQuartX = baseX() >> 2;
+        int baseQuartZ = baseZ() >> 2;
+        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+            LevelChunkSection section = sections[sectionIndex];
+            if (section == null) {
+                continue;
+            }
+            BiomeType[] data = new BiomeType[64];
+            int baseQuartY = (minSection + sectionIndex) << 2;
+            for (int qy = 0; qy < 4; qy++) {
+                for (int qz = 0; qz < 4; qz++) {
+                    for (int qx = 0; qx < 4; qx++) {
+                        data[qy << 4 | qz << 2 | qx] = FabricAdapter.adapt(
+                                chunk.getNoiseBiome(baseQuartX + qx, baseQuartY + qy, baseQuartZ + qz).value());
+                    }
+                }
+            }
+            snapshot[sectionIndex] = data;
+        }
+        return snapshot;
+    }
+
+    private Map<BlockVector3, FaweCompoundTag> captureTiles() {
+        Map<BlockVector3, FaweCompoundTag> snapshot = new java.util.HashMap<>();
+        for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
+            BlockPos pos = entry.getKey();
+            snapshot.put(
+                    BlockVector3.at(pos.getX(), pos.getY(), pos.getZ()),
+                    toFaweTag(entry.getValue()));
+        }
+        return Map.copyOf(snapshot);
+    }
+
+    private FaweCompoundTag toFaweTag(BlockEntity blockEntity) {
+        TagValueOutput output = TagValueOutput.createWithContext(
+                ProblemReporter.DISCARDING, chunk.getLevel().registryAccess());
+        blockEntity.saveWithId(output);
+        net.minecraft.nbt.CompoundTag nativeTag = output.buildResult();
+        return FaweCompoundTag.of((LinCompoundTag) NBTConverter.fromNative(nativeTag));
+    }
+
+    private Map<UUID, FaweCompoundTag> captureEntities() {
+        Map<UUID, FaweCompoundTag> snapshot = new java.util.HashMap<>();
+        for (var nmsEntity : chunkEntities()) {
+            var state = new FabricEntity(nmsEntity).getState();
+            if (state == null) {
+                continue;
+            }
+            UUID uuid = state.getUUID();
+            if (uuid != null) {
+                snapshot.put(uuid, FaweCompoundTag.of(state.getNbt()));
+            }
+        }
+        return Map.copyOf(snapshot);
     }
 
     @Override
@@ -258,6 +538,9 @@ public final class FabricChunkGet extends CharGetBlocks {
     @Override
     public boolean hasSection(int section) {
         int index = section - (chunk.getMinY() >> 4);
+        if (snapshotBlocks != null) {
+            return index >= 0 && index < snapshotBlocks.length && snapshotBlocks[index] != null;
+        }
         LevelChunkSection[] sections = chunk.getSections();
         if (index < 0 || index >= sections.length) {
             return false;
@@ -268,17 +551,30 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public Map<BlockVector3, FaweCompoundTag> tiles() {
-        return Collections.emptyMap();
+        if (snapshotTiles != null) {
+            return snapshotTiles;
+        }
+        return captureTiles();
     }
 
     @Override
     public FaweCompoundTag tile(int x, int y, int z) {
-        return null;
+        return tiles().get(BlockVector3.at(baseX() + x, y, baseZ() + z));
     }
 
     @Override
     public Collection<FaweCompoundTag> entities() {
-        return Collections.emptyList();
+        if (snapshotEntities != null) {
+            return snapshotEntities.values();
+        }
+        List<FaweCompoundTag> result = new ArrayList<>();
+        for (var nmsEntity : chunkEntities()) {
+            var state = new FabricEntity(nmsEntity).getState();
+            if (state != null) {
+                result.add(FaweCompoundTag.of(state.getNbt()));
+            }
+        }
+        return result;
     }
 
     @Override
