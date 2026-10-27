@@ -367,6 +367,8 @@ public final class FabricChunkGet extends CharGetBlocks {
             Set<UUID> applyRemoves = Set.copyOf(entityRemoves);
             CompletableFuture<Void> applied = new CompletableFuture<>();
             level.getServer().execute(() -> {
+                // 阶段隔离：任一子阶段失败不再吞掉后续步骤，日志直接点名断点。
+                var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
                 try {
                     for (PendingBlock p : applyBlocks) {
                         // Clearing a tile container before placing its replacement can
@@ -377,19 +379,35 @@ public final class FabricChunkGet extends CharGetBlocks {
                         }
                         level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
                     }
+                } catch (Throwable t) {
+                    log.error("[FAWE-APPLY] blocks 阶段失败（{} 块）", applyBlocks.size(), t);
+                }
+                try {
                     applyTiles(level, applyTiles);
+                } catch (Throwable t) {
+                    log.error("[FAWE-APPLY] tiles 阶段失败（{} 个）", applyTiles.size(), t);
+                }
+                try {
                     applyBiomes(level, applyBiomes);
+                } catch (Throwable t) {
+                    log.error("[FAWE-APPLY] biomes 阶段失败（{} 个）", applyBiomes.size(), t);
+                }
+                try {
                     applyEntities(level, applyEntities, applyRemoves);
+                } catch (Throwable t) {
+                    log.error("[FAWE-APPLY] entities 阶段失败（{} 个）", applyEntities.size(), t);
+                }
+                try {
                     if (async) {
                         ChunkPackets.resend(chunk);
                     }
                     if (finalize != null) {
                         finalize.run();
                     }
-                    applied.complete(null);
                 } catch (Throwable t) {
-                    applied.completeExceptionally(t);
+                    log.error("[FAWE-APPLY] resend/finalize 阶段失败", t);
                 }
+                applied.complete(null);
             });
             @SuppressWarnings({"unchecked", "rawtypes"})
             T future = (T) (java.util.concurrent.Future) applied;
