@@ -307,16 +307,25 @@ public final class FabricChunkGet extends CharGetBlocks {
                 if (offset < 0 || offset >= biomes.length || biomes[offset] == null) {
                     continue;
                 }
-                BiomeType[] section = biomes[offset];
-                int index = 0;
+                BiomeType[] faweArr = biomes[offset];
                 int sectionY = layer << 4;
-                for (int y = 0; y < 16; y += 4) {
-                    for (int z = 0; z < 16; z += 4) {
-                        for (int x = 0; x < 16; x += 4, index++) {
-                            BiomeType biome = section[index];
+                // FAWE 的 ThreadUnsafeCharBlocks.setBiome 以
+                //   (y & 12) << 2 | (z & 12) | ((x & 12) >> 2)
+                // 为 quart 槽索引写入（上游 bug：y 用了 bit2/3 而非 bit0/1）。
+                // 按同一公式反解每个世界 quart 的槽位，即可还原正确坐标。
+                for (int qy = 0; qy < 4; qy++) {
+                    for (int qz = 0; qz < 4; qz++) {
+                        for (int qx = 0; qx < 4; qx++) {
+                            int worldX = baseX() + (qx << 2);
+                            int worldY = sectionY + (qy << 2);
+                            int worldZ = baseZ() + (qz << 2);
+                            int faweSlot = ((worldY & 12) << 2) | (worldZ & 12) | ((worldX & 12) >> 2);
+                            if (faweSlot < 0 || faweSlot >= faweArr.length) {
+                                continue;
+                            }
+                            BiomeType biome = faweArr[faweSlot];
                             if (biome != null) {
-                                pendingBiomes.add(new PendingBiome(
-                                        baseX() + x, sectionY + y, baseZ() + z, biome));
+                                pendingBiomes.add(new PendingBiome(worldX, worldY, worldZ, biome));
                             }
                         }
                     }
