@@ -21,6 +21,7 @@ import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldedit.world.biome.BiomeType;
 import com.sk89q.worldedit.world.block.BaseBlock;
 import com.sk89q.worldedit.world.block.BlockState;
+import com.sk89q.worldedit.world.block.BlockTypesCache;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -138,10 +139,11 @@ public final class FabricChunkGet extends CharGetBlocks {
                         int worldY = sectionY + y;
                         // IChunkSet uses chunk-local x/z; y is world.
                         BlockState state = set.getBlock(x, worldY, z);
-                        // Untouched slots inside an edited section read back as AIR — writing
-                        // them would air-wipe the whole section, so only non-air is applied.
-                        // (Known limitation: explicit //set air cannot clear blocks yet.)
-                        if (state == null || state.isAir()) {
+                        // Untouched slots are filled with the __RESERVED__ sentinel ordinal (0) —
+                        // distinct from explicitly written air (ordinal 1), so air writes are
+                        // preserved. Only skip the sentinel.
+                        if (state == null
+                                || state.getOrdinal() == BlockTypesCache.ReservedIDs.__RESERVED__) {
                             continue;
                         }
                         BlockPos pos = new BlockPos(baseX() + x, worldY, baseZ() + z);
