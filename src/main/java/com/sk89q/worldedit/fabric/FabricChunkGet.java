@@ -81,6 +81,10 @@ public final class FabricChunkGet extends CharGetBlocks {
     private Map<UUID, FaweCompoundTag> snapshotEntities;
     private boolean createCopy;
 
+    private record PendingBlock(BlockPos pos, BlockState state) {}
+    private record PendingTile(BlockPos pos, FaweCompoundTag tag) {}
+    private record PendingBiome(int x, int y, int z, BiomeType biome) {}
+
     public FabricChunkGet(LevelChunk chunk) {
         this(chunk, null, null, null, null);
     }
@@ -255,8 +259,7 @@ public final class FabricChunkGet extends CharGetBlocks {
         int minSection = set.getMinSectionPosition();
         int maxSection = set.getMaxSectionPosition();
 
-        record Pending(BlockPos pos, BlockState state) {}
-        List<Pending> pending = new ArrayList<>();
+        List<PendingBlock> pending = new ArrayList<>();
         for (int section = minSection; section <= maxSection; section++) {
             if (!set.hasSection(section)) {
                 continue;
@@ -275,28 +278,72 @@ public final class FabricChunkGet extends CharGetBlocks {
                                 || state.getOrdinal() == BlockTypesCache.ReservedIDs.__RESERVED__) {
                             continue;
                         }
-                        pending.add(new Pending(new BlockPos(baseX() + x, worldY, baseZ() + z), state));
+                        pending.add(new PendingBlock(new BlockPos(baseX() + x, worldY, baseZ() + z), state));
                     }
                 }
             }
         }
 
+        // IChunkSet is pooled and reset as soon as call() returns. Everything the
+        // server task needs must be copied out while we are still on the queue thread.
+        List<PendingTile> pendingTiles = new ArrayList<>();
+        for (Map.Entry<BlockVector3, FaweCompoundTag> entry : set.tiles().entrySet()) {
+            BlockVector3 pos = entry.getKey();
+            pendingTiles.add(new PendingTile(
+                    new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z()),
+                    entry.getValue()));
+        }
+        List<PendingBiome> pendingBiomes = new ArrayList<>();
+        BiomeType[][] biomes = set.getBiomes();
+        if (biomes != null) {
+            for (int layer = minSection; layer <= maxSection; layer++) {
+                if (!set.hasBiomes(layer)) {
+                    continue;
+                }
+                int offset = layer - minSection;
+                if (offset < 0 || offset >= biomes.length || biomes[offset] == null) {
+                    continue;
+                }
+                BiomeType[] section = biomes[offset];
+                int index = 0;
+                int sectionY = layer << 4;
+                for (int y = 0; y < 16; y += 4) {
+                    for (int z = 0; z < 16; z += 4) {
+                        for (int x = 0; x < 16; x += 4, index++) {
+                            BiomeType biome = section[index];
+                            if (biome != null) {
+                                pendingBiomes.add(new PendingBiome(
+                                        baseX() + x, sectionY + y, baseZ() + z, biome));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        List<FaweCompoundTag> pendingEntities = new ArrayList<>(set.entities());
+        Set<UUID> entityRemoves = new HashSet<>(set.getEntityRemoves());
+
         if (!pending.isEmpty()
-                || !set.tiles().isEmpty()
-                || set.getBiomes() != null
-                || !set.entities().isEmpty()
-                || !set.getEntityRemoves().isEmpty()) {
+                || !pendingTiles.isEmpty()
+                || !pendingBiomes.isEmpty()
+                || !pendingEntities.isEmpty()
+                || !entityRemoves.isEmpty()) {
             ServerLevel level = (ServerLevel) chunk.getLevel();
-            List<Pending> apply = List.copyOf(pending);
+            List<PendingBlock> apply = List.copyOf(pending);
+            List<PendingTile> applyTiles = List.copyOf(pendingTiles);
+            List<PendingBiome> applyBiomes = List.copyOf(pendingBiomes);
+            List<FaweCompoundTag> applyEntities = List.copyOf(pendingEntities);
+            Set<UUID> applyRemoves = Set.copyOf(entityRemoves);
             CompletableFuture<Void> applied = new CompletableFuture<>();
             level.getServer().execute(() -> {
                 try {
-                    for (Pending p : apply) {
+                    for (PendingBlock p : apply) {
+                        clearContainer(level, p.pos());
                         level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
                     }
-                    applyTiles(level, set);
-                    applyBiomes(level, set);
-                    applyEntities(level, set);
+                    applyTiles(level, applyTiles);
+                    applyBiomes(level, applyBiomes);
+                    applyEntities(level, applyEntities, applyRemoves);
                     if (async) {
                         ChunkPackets.resend(chunk);
                     }
@@ -320,49 +367,33 @@ public final class FabricChunkGet extends CharGetBlocks {
         return future;
     }
 
-    private void applyTiles(ServerLevel level, IChunkSet set) {
-        for (Map.Entry<BlockVector3, FaweCompoundTag> entry : set.tiles().entrySet()) {
-            BlockVector3 pos = entry.getKey();
-            BlockPos worldPos = new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z());
-            BlockEntity blockEntity = level.getBlockEntity(worldPos);
+    private void clearContainer(ServerLevel level, BlockPos pos) {
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        if (blockEntity instanceof net.minecraft.world.Clearable clearable) {
+            clearable.clearContent();
+        }
+    }
+
+    private void applyTiles(ServerLevel level, List<PendingTile> tiles) {
+        for (PendingTile pending : tiles) {
+            BlockEntity blockEntity = level.getBlockEntity(pending.pos());
+            if (blockEntity == null) {
+                blockEntity = level.getChunkAt(pending.pos())
+                        .getBlockEntity(pending.pos(), LevelChunk.EntityCreationType.IMMEDIATE);
+            }
             if (blockEntity == null) {
                 continue;
             }
-            var nativeTag = NBTConverter.toNative(entry.getValue().linTag());
+            var nativeTag = NBTConverter.toNative(pending.tag().linTag());
             blockEntity.loadWithComponents(TagValueInput.create(
                     ProblemReporter.DISCARDING, level.registryAccess(), nativeTag));
             blockEntity.setChanged();
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private void applyBiomes(ServerLevel level, IChunkSet set) {
-        BiomeType[][] biomes = set.getBiomes();
-        if (biomes == null) {
-            return;
-        }
-        int minSection = set.getMinSectionPosition();
-        for (int layer = minSection; layer <= set.getMaxSectionPosition(); layer++) {
-            if (!set.hasBiomes(layer)) {
-                continue;
-            }
-            int offset = layer - minSection;
-            if (offset < 0 || offset >= biomes.length || biomes[offset] == null) {
-                continue;
-            }
-            BiomeType[] section = biomes[offset];
-            int index = 0;
-            int sectionY = layer << 4;
-            for (int y = 0; y < 16; y += 4) {
-                for (int z = 0; z < 16; z += 4) {
-                    for (int x = 0; x < 16; x += 4, index++) {
-                        BiomeType biome = section[index];
-                        if (biome != null) {
-                            setBiomeAt(level, baseX() + x, sectionY + y, baseZ() + z, biome);
-                        }
-                    }
-                }
-            }
+    private void applyBiomes(ServerLevel level, List<PendingBiome> biomes) {
+        for (PendingBiome pending : biomes) {
+            setBiomeAt(level, pending.x(), pending.y(), pending.z(), pending.biome());
         }
     }
 
@@ -379,14 +410,14 @@ public final class FabricChunkGet extends CharGetBlocks {
         target.markUnsaved();
     }
 
-    private void applyEntities(ServerLevel level, IChunkSet set) {
-        for (UUID uuid : set.getEntityRemoves()) {
+    private void applyEntities(ServerLevel level, List<FaweCompoundTag> entities, Set<UUID> removes) {
+        for (UUID uuid : removes) {
             var entity = level.getEntity(uuid);
             if (entity != null) {
                 entity.remove(net.minecraft.world.entity.Entity.RemovalReason.KILLED);
             }
         }
-        for (FaweCompoundTag tag : set.entities()) {
+        for (FaweCompoundTag tag : entities) {
             net.minecraft.nbt.CompoundTag nativeTag = NBTConverter.toNative(tag.linTag());
             // Paste/edit sets get a fresh identity. Undo/redo restores use
             // World.createEntity(location, state, uuid) instead of this path.
