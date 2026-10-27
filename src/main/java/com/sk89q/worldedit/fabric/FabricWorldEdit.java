@@ -344,7 +344,8 @@ public class FabricWorldEdit implements ModInitializer {
             Settings settings = Settings.settings();
             Settings.LIMITS defaultLimit = settings.LIMITS.get("default");
             if (defaultLimit != null) {
-                defaultLimit.FAST_PLACEMENT = true;
+                // Reviewed: keep fast placement off until chunk access/history are stable.
+                defaultLimit.FAST_PLACEMENT = false;
             }
             settings.HISTORY.USE_DATABASE = false;
             settings.REGION_RESTRICTIONS = false;
