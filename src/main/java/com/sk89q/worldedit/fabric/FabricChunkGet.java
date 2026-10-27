@@ -29,7 +29,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
-
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -58,6 +57,28 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     // FAWE chunk-API convention: x/z are CHUNK-LOCAL (0..15) and y is WORLD.
     // The NMS LevelChunk accessors want world coordinates, hence the base offsets.
+
+    @Override
+    public char[] load(int layer) {
+        // History/undo captures read the applied layers through load(); the parent
+        // would hand back an empty air-filled array, so fill it from the live chunk.
+        char[] data = super.load(layer);
+        int offset = layer - getMinSectionPosition();
+        LevelChunkSection[] sections = chunk.getSections();
+        if (offset < 0 || offset >= sections.length) {
+            return data;
+        }
+        LevelChunkSection section = sections[offset];
+        if (section == null || section.hasOnlyAir()) {
+            return data;
+        }
+        for (int i = 0; i < 4096; i++) {
+            BlockState state = FabricAdapter.adapt(
+                    section.getBlockState(i & 15, (i >> 8) & 15, (i >> 4) & 15));
+            data[i] = state.getOrdinalChar();
+        }
+        return data;
+    }
 
     @Override
     public BlockState getBlock(int x, int y, int z) {
