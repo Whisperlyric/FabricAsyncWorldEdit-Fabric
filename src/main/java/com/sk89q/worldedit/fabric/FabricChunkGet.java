@@ -468,7 +468,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 .lookup(Registries.BIOME)
                 .orElseThrow()
                 .getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id())));
-        biomes.getAndSetUnchecked(x & 3, y & 3, z & 3, holder);
+        // 四分坐标 = 区段内方块坐标 >> 2（x/y/z 都是），不是 world & 3
+        biomes.getAndSetUnchecked((x & 15) >> 2, (y & 15) >> 2, (z & 15) >> 2, holder);
         target.markUnsaved();
     }
 
