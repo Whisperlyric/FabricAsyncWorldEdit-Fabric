@@ -26,31 +26,26 @@ import com.sk89q.worldedit.fabric.FabricWorldEdit;
 import com.sk89q.worldedit.internal.cui.CUIEvent;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.Context;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerPlayer;
 import org.enginehub.worldeditcui.protocol.CUIPacket;
-
-import java.util.concurrent.atomic.AtomicBoolean;
+import org.enginehub.worldeditcui.protocol.CUIPacketHandler;
 
 /**
  * Server side of the WorldEdit CUI protocol, wired through the shared
- * {@code worldeditcui_protocol} mod (same dependency the official WorldEdit
- * 26.x build declares). That mod is an OPTIONAL dependency; its entrypoint
- * registers the {@code worldedit:cui} payload channels, possibly <i>after</i>
- * ours runs — so a failed eager registration is retried on the first player
- * connection instead of taking the whole platform down.
+ * {@code worldeditcui_protocol} mod — the same integration the official
+ * WorldEdit 26.x build uses: handlers are registered through the protocol
+ * library's {@link CUIPacketHandler#instance()} API instead of owning a
+ * Fabric receiver, so entry-point ordering between this mod and the
+ * protocol mod is irrelevant.
  *
- * <p>All {@link CUIPacket} references live in this class only: {@link FabricPlayer}
- * calls {@link #dispatch(ServerPlayer, CUIEvent)}, which is guarded by
- * {@link #isAvailable()} so the class never loads CUIPacket when the protocol
- * mod is absent.</p>
+ * <p>The protocol mod is an <b>optional</b> dependency: with no CUI client
+ * installed this class is inert. To keep the optional boundary clean, every
+ * {@link CUIPacket} reference lives in this class only.</p>
  */
 public final class WECUIPacketHandler {
     private static final boolean AVAILABLE =
             FabricLoader.getInstance().isModLoaded("worldeditcui_protocol");
-
-    private static final AtomicBoolean REGISTERED = new AtomicBoolean();
 
     private WECUIPacketHandler() {
     }
@@ -64,19 +59,30 @@ public final class WECUIPacketHandler {
         if (!AVAILABLE) {
             return;
         }
-        // Fast path: protocol mod already registered its channels.
-        if (tryRegisterReceiver()) {
-            return;
-        }
-        // Otherwise retry once the network stack is definitely up.
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            if (REGISTERED.compareAndSet(false, true)) {
-                try {
-                    registerReceiver();
-                } catch (IllegalArgumentException ignored) {
-                    REGISTERED.set(false);
-                }
+        // Order-independent handler registration through the protocol library —
+        // the library owns the underlying Fabric receiver and its entrypoint
+        // registers the payload channels themselves.
+        CUIPacketHandler.instance().registerServerboundHandler((packet, context) -> {
+            if (!(context.player() instanceof ServerPlayer player)) {
+                return;
             }
+            LocalSession session = FabricWorldEdit.inst.getSession(player);
+            FabricPlayer actor = FabricAdapter.adaptPlayer(player);
+            StringBuilder text = new StringBuilder(packet.eventType());
+            for (String arg : packet.args()) {
+                text.append('|').append(arg);
+            }
+            session.handleCUIInitializationMessage(text.toString(), actor);
+        });
+        // Prime every joining player's session: WE core only dispatches selection
+        // events once a session is marked CUI-capable, and some clients (or a
+        // client joining before the receiver) may never deliver their own
+        // handshake. Idempotent.
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayer player = handler.player;
+            LocalSession session = FabricWorldEdit.inst.getSession(player);
+            String handshake = "init|" + CUIPacket.protocolVersion();
+            session.handleCUIInitializationMessage(handshake, FabricAdapter.adaptPlayer(player));
         });
     }
 
@@ -86,28 +92,5 @@ public final class WECUIPacketHandler {
             return;
         }
         ServerPlayNetworking.send(player, new CUIPacket(event.getTypeId(), event.getParameters()));
-    }
-
-    private static boolean tryRegisterReceiver() {
-        try {
-            registerReceiver();
-            REGISTERED.set(true);
-            return true;
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    private static void registerReceiver() {
-        ServerPlayNetworking.registerGlobalReceiver(CUIPacket.TYPE, (packet, context) -> {
-            ServerPlayer player = context.player();
-            LocalSession session = FabricWorldEdit.inst.getSession(player);
-            FabricPlayer actor = FabricAdapter.adaptPlayer(player);
-            StringBuilder text = new StringBuilder(packet.eventType());
-            for (String arg : packet.args()) {
-                text.append('|').append(arg);
-            }
-            session.handleCUIInitializationMessage(text.toString(), actor);
-        });
     }
 }
