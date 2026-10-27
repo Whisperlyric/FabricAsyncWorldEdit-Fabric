@@ -432,6 +432,7 @@ public final class FabricChunkGet extends CharGetBlocks {
         if (!tileOperationsEnabled()) {
             return;
         }
+        var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
         for (PendingTile pending : tiles) {
             BlockEntity blockEntity = level.getBlockEntity(pending.pos());
             if (blockEntity == null) {
@@ -439,11 +440,17 @@ public final class FabricChunkGet extends CharGetBlocks {
                         .getBlockEntity(pending.pos(), LevelChunk.EntityCreationType.IMMEDIATE);
             }
             if (blockEntity == null) {
+                log.warn("[FAWE-TILE] {} 无 BE 可加载（目标方块缺失？）", pending.pos());
                 continue;
             }
             var nativeTag = NBTConverter.toNative(pending.tag().linTag());
+            // 诊断：ProblemReporter.Collector 会把 loadWithComponents 丢弃的字段/原因
+            // 记录下来（DISCARDING 则完全静默）——铜箱/告示牌内容物丢失的定位探针。
+            var problems = new ProblemReporter.Collector();
             blockEntity.loadWithComponents(TagValueInput.create(
-                    ProblemReporter.DISCARDING, level.registryAccess(), nativeTag));
+                    problems, level.registryAccess(), nativeTag));
+            problems.forEach((path, problem) ->
+                    log.warn("[FAWE-TILE] {} 加载问题: {} — {}", pending.pos(), path, problem.description()));
             blockEntity.setChanged();
             ChunkPackets.resendBlockEntity(blockEntity);
         }
