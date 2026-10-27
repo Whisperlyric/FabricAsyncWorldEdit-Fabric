@@ -43,6 +43,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static com.sk89q.worldedit.fabric.FabricAdapter.adaptCommandSource;
 import static net.minecraft.commands.Commands.argument;
@@ -50,6 +52,9 @@ import static net.minecraft.commands.Commands.literal;
 
 
 public final class CommandWrapper {
+
+    private static final Pattern SPACE_COORDINATES = Pattern.compile(
+            "^(//?pos[12])\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s*$");
 
     private CommandWrapper() {
     }
@@ -63,6 +68,7 @@ public final class CommandWrapper {
             if (!input.startsWith("/")) {
                 input = "/" + input;
             }
+            input = normalizeSpaceCoordinates(input);
             WorldEdit.getInstance().getEventBus().post(new com.sk89q.worldedit.event.platform.CommandEvent(
                 adaptCommandSource(ctx.getSource()),
                 input
@@ -80,6 +86,18 @@ public final class CommandWrapper {
             }
             dispatcher.register(base);
         }
+    }
+
+    /**
+     * WorldEdit's BlockVector3 parser expects {@code x,y,z}; Fabric users often type
+     * {@code x y z}. Normalise only pos1/pos2 so patterns containing spaces are untouched.
+     */
+    private static String normalizeSpaceCoordinates(String input) {
+        Matcher matcher = SPACE_COORDINATES.matcher(input);
+        if (matcher.matches()) {
+            return matcher.group(1) + " " + matcher.group(2) + "," + matcher.group(3) + "," + matcher.group(4);
+        }
+        return input;
     }
 
     private static Predicate<CommandSourceStack> requirementsFor(org.enginehub.piston.Command mapping) {
