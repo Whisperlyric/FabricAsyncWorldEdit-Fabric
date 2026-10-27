@@ -1,0 +1,111 @@
+final int mcVersion = project.mcVersion
+final boolean unobfuscated = mcVersion >= 26_00_00
+
+apply plugin: unobfuscated ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'
+apply plugin: 'com.replaymod.preprocess'
+
+group = project.maven_group
+version = "${project.mod_version}+mc${project.minecraft_version}"
+
+base {
+    archivesName = "${project.archives_base_name}-${project.minecraft_version}"
+}
+
+repositories {
+    maven {
+        name = 'Local Mojang Libraries'
+        url = uri(rootProject.file('../local-maven'))
+    }
+    maven {
+        name = 'Aliyun Public'
+        url = 'https://maven.aliyun.com/repository/public'
+    }
+    maven {
+        name = 'Fabric'
+        url = 'https://maven.fabricmc.net/'
+    }
+    maven {
+        name = 'Paper'
+        url = 'https://repo.papermc.io/repository/maven-public/'
+    }
+    maven {
+        name = 'EngineHub'
+        url = 'https://maven.enginehub.org/repo/'
+    }
+    maven {
+        name = 'Modrinth'
+        url = 'https://api.modrinth.com/maven'
+    }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+    if (!unobfuscated) {
+        mappings loom.officialMojangMappings()
+    }
+
+    def autoImplementation = { Object... args ->
+        unobfuscated ? implementation(*args) : modImplementation(*args)
+    }
+
+    autoImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    autoImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    // FAWE core 2.16.x. This is the actual WorldEdit/FAWE implementation;
+    // the Fabric platform layer and chunk access are built on top of it.
+    implementation "com.fastasyncworldedit:FastAsyncWorldEdit-Core:${project.fawe_core_version}"
+    implementation "org.anarres:parallelgzip:1.0.5"
+    implementation "com.zaxxer:SparseBitSet:1.3"
+
+    // Shared CUI protocol mod (provided at runtime by the WorldEditCUI client's jar-in-jar,
+    // same dependency the official WorldEdit 26.x build declares). Compile-only for normal
+    // builds; also on the dev runtime so runClient satisfies the mod dependency and the
+    // protocol mod registers its channels.
+    compileOnly files(rootProject.file('libs/worldeditcui-protocol-fabric-mc26.1-4.0.3.jar'))
+    runtimeOnly files(rootProject.file('libs/worldeditcui-protocol-fabric-mc26.1-4.0.3.jar'))
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'minecraft_version', project.minecraft_version
+
+    filesMatching('fabric.mod.json') {
+        expand(
+            'version': project.version,
+            'minecraft_version': project.minecraft_version
+        )
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+}
+
+jar {
+    from(rootProject.file('LICENSE')) {
+        rename { 'LICENSE-fawe-fabric' }
+    }
+    // Bundle the WorldEdit/FAWE engine into the mod jar: at runtime nothing else
+    // provides com.sk89q.worldedit / com.fastasyncworldedit classes, so leaving
+    // them as plain implementation deps makes the whole mod a silent no-op.
+    // Resolution must stay lazy (closure) — loom still mutates runtimeClasspath
+    // during later configuration.
+    from({
+        configurations.runtimeClasspath.filter {
+            it.name in ['FastAsyncWorldEdit-Core-2.16.1.jar', 'parallelgzip-1.0.5.jar', 'SparseBitSet-1.3.jar']
+        }.collect { zipTree(it) }
+    }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/maven/**'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
