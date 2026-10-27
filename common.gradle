@@ -65,6 +65,8 @@ dependencies {
     // protocol mod registers its channels.
     compileOnly files(rootProject.file('libs/worldeditcui-protocol-fabric-mc26.1-4.0.3.jar'))
     runtimeOnly files(rootProject.file('libs/worldeditcui-protocol-fabric-mc26.1-4.0.3.jar'))
+    // CUI rendering client for dev runs (production: install WorldEditCUI in the instance).
+    runtimeOnly files(rootProject.file('libs/WorldEditCUI-26.1.1+01.jar'))
 }
 
 processResources {
