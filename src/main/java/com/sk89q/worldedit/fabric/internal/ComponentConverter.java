@@ -37,6 +37,39 @@ import javax.annotation.Nullable;
 
 public class ComponentConverter {
 
+    /**
+     * Converts a legacy {@code &}-coded string ("&cError...") into a styled MC component.
+     * WE/FAWE error captions arrive as legacy strings; plain literals would show the codes.
+     */
+    public static net.minecraft.network.chat.MutableComponent fromLegacy(String msg, @Nullable net.minecraft.ChatFormatting base) {
+        net.minecraft.network.chat.MutableComponent root = net.minecraft.network.chat.Component.empty();
+        net.minecraft.ChatFormatting current = base;
+        StringBuilder buf = new StringBuilder();
+        int i = 0;
+        while (i < msg.length()) {
+            char c = msg.charAt(i);
+            if (c == '&' && i + 1 < msg.length()) {
+                net.minecraft.ChatFormatting formatting =
+                        net.minecraft.ChatFormatting.getByCode(Character.toLowerCase(msg.charAt(i + 1)));
+                if (formatting != null) {
+                    if (buf.length() > 0) {
+                        root.append(net.minecraft.network.chat.Component.literal(buf.toString()).withStyle(current));
+                        buf.setLength(0);
+                    }
+                    current = formatting == net.minecraft.ChatFormatting.RESET ? base : formatting;
+                    i += 2;
+                    continue;
+                }
+            }
+            buf.append(c);
+            i++;
+        }
+        if (buf.length() > 0) {
+            root.append(net.minecraft.network.chat.Component.literal(buf.toString()).withStyle(current));
+        }
+        return root;
+    }
+
     public static class Serializer {
         private static final Gson GSON = (new GsonBuilder()).disableHtmlEscaping().create();
 

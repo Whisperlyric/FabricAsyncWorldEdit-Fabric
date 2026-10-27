@@ -97,10 +97,8 @@ public class FabricCommandSender extends AbstractNonPlayerActor {
     }
 
     private void sendColorized(String msg, ChatFormatting formatting) {
-        for (String part : msg.split("\n")) {
-            // withStyle returns a NEW component; discarding it drops the colour.
-            sendMessage(net.minecraft.network.chat.Component.literal(part).withStyle(formatting));
-        }
+        // FAWE captions arrive as legacy &-coded strings; plain literals would show the codes.
+        sendMessage(ComponentConverter.fromLegacy(msg, formatting));
     }
 
     private void sendMessage(net.minecraft.network.chat.Component textComponent) {

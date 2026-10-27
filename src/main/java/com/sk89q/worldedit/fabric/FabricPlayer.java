@@ -175,9 +175,7 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     private void sendColorized(String msg, ChatFormatting formatting) {
         for (String part : msg.split("\n")) {
-            MutableComponent component = net.minecraft.network.chat.Component.literal(part)
-                .withStyle(style -> style.withColor(formatting));
-            this.player.sendSystemMessage(component);
+            this.player.sendSystemMessage(ComponentConverter.fromLegacy(part, formatting));
         }
     }
 
