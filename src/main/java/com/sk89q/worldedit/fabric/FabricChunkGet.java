@@ -23,6 +23,7 @@ import com.sk89q.worldedit.world.block.BaseBlock;
 import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockTypesCache;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -30,8 +31,10 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -124,10 +127,15 @@ public final class FabricChunkGet extends CharGetBlocks {
     ) {
         java.util.UUID actor = currentActorUuid();
         boolean async = EditModeRegistry.isAsync(actor);
-        int flags = async ? 0 : 2; // 2 = send block updates to tracking clients
+        // 26.x client sync only happens in ServerLevel.setBlock (block + BE data +
+        // light + neighbor flags) — direct LevelChunk writes never notify clients.
+        // All application therefore runs on the server thread through that entry.
+        int flags = async ? 2 : 3; // 2 = send to clients, 3 = + neighbor updates
         int minSection = set.getMinSectionPosition();
         int maxSection = set.getMaxSectionPosition();
 
+        record Pending(BlockPos pos, BlockState state) {}
+        List<Pending> pending = new ArrayList<>();
         for (int section = minSection; section <= maxSection; section++) {
             if (!set.hasSection(section)) {
                 continue;
@@ -146,21 +154,27 @@ public final class FabricChunkGet extends CharGetBlocks {
                                 || state.getOrdinal() == BlockTypesCache.ReservedIDs.__RESERVED__) {
                             continue;
                         }
-                        BlockPos pos = new BlockPos(baseX() + x, worldY, baseZ() + z);
-                        var current = chunk.getBlockState(pos);
-                        var next = FabricAdapter.adapt(state);
-                        if (current == next || current.equals(next)) {
-                            continue;
-                        }
-                        chunk.setBlockState(pos, next, flags);
+                        pending.add(new Pending(new BlockPos(baseX() + x, worldY, baseZ() + z), state));
                     }
                 }
             }
         }
-        if (async) {
-            ChunkPackets.resend(chunk);
-        }
-        if (finalize != null) {
+
+        if (!pending.isEmpty()) {
+            ServerLevel level = (ServerLevel) chunk.getLevel();
+            List<Pending> apply = List.copyOf(pending);
+            level.getServer().execute(() -> {
+                for (Pending p : apply) {
+                    level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
+                }
+                if (async) {
+                    ChunkPackets.resend(chunk);
+                }
+                if (finalize != null) {
+                    finalize.run();
+                }
+            });
+        } else if (finalize != null) {
             finalize.run();
         }
         @SuppressWarnings({"unchecked", "rawtypes"})
