@@ -83,6 +83,7 @@ public class FabricTransmogrifier {
         Map<Property<?>, Object> props = new TreeMap<>(Comparator.comparing(Property::getName));
         for (net.minecraft.world.level.block.state.properties.Property.Value<?> prop : mcProps) {
             Object value = prop.value();
+            // WE BlockType.getState expects String values; NMS hands us raw Booleans/Integers.
             if (prop.property() instanceof net.minecraft.world.level.block.state.properties.EnumProperty) {
                 if (prop.property().getValueClass() == net.minecraft.core.Direction.class) {
                     value = FabricAdapter.adaptEnumFacing((net.minecraft.core.Direction) value);
@@ -129,9 +130,15 @@ public class FabricTransmogrifier {
         return transmogToMinecraftProperties(mcBlock.getStateDefinition(), newState, states);
     }
 
+    @SuppressWarnings({"unchecked", "rawtypes"})
     public static com.sk89q.worldedit.world.block.BlockState transmogToWorldEdit(net.minecraft.world.level.block.state.BlockState blockState) {
         BlockType blockType = FabricAdapter.adapt(blockState.getBlock());
-        return blockType.getState(transmogToWorldEditProperties(blockType, blockState.getValues().toList()));
+        com.sk89q.worldedit.world.block.BlockState state = blockType.getDefaultState();
+        for (Map.Entry<Property<?>, Object> entry : transmogToWorldEditProperties(
+                blockType, blockState.getValues().toList()).entrySet()) {
+            state = state.with((Property) entry.getKey(), entry.getValue());
+        }
+        return state;
     }
 
     private FabricTransmogrifier() {
