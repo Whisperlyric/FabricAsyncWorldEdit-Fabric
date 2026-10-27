@@ -488,7 +488,7 @@ public class FabricWorld extends AbstractWorld {
 
         if (tile != null) {
             var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, getWorld().registryAccess());
-            tile.saveWithId(tagValueOutput);
+            tile.saveWithoutMetadata(tagValueOutput);
             net.minecraft.nbt.CompoundTag tag = tagValueOutput.buildResult();
             return getBlock(position).toBaseBlock(LazyReference.from(() -> NBTConverter.fromNative(tag)));
         } else {

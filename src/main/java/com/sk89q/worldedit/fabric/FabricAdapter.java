@@ -198,7 +198,7 @@ public final class FabricAdapter {
         BlockState worldEdit = FabricTransmogrifier.transmogToWorldEdit(blockEntity.getBlockState());
         // Save this outside the reference to ensure it doesn't mutate
         var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, registries);
-        blockEntity.saveWithId(tagValueOutput);
+        blockEntity.saveWithoutMetadata(tagValueOutput);
         net.minecraft.nbt.CompoundTag savedNative = tagValueOutput.buildResult();
 
         return worldEdit.toBaseBlock(LazyReference.from(() -> NBTConverter.fromNative(savedNative)));

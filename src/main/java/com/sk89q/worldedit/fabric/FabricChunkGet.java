@@ -648,7 +648,7 @@ public final class FabricChunkGet extends CharGetBlocks {
     private FaweCompoundTag toFaweTag(BlockEntity blockEntity) {
         TagValueOutput output = TagValueOutput.createWithContext(
                 ProblemReporter.DISCARDING, chunk.getLevel().registryAccess());
-        blockEntity.saveWithId(output);
+        blockEntity.saveWithoutMetadata(output);
         net.minecraft.nbt.CompoundTag nativeTag = output.buildResult();
         return FaweCompoundTag.of((LinCompoundTag) NBTConverter.fromNative(nativeTag));
     }
