@@ -175,6 +175,9 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public BaseBlock getFullBlock(int x, int y, int z) {
+        if (!tileOperationsEnabled()) {
+            return getBlock(x, y, z).toBaseBlock();
+        }
         if (snapshotBlocks != null) {
             if (snapshotTiles != null) {
                 FaweCompoundTag tag = snapshotTiles.get(BlockVector3.at(baseX() + x, y, baseZ() + z));
@@ -375,6 +378,9 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     private void applyTiles(ServerLevel level, List<PendingTile> tiles) {
+        if (!tileOperationsEnabled()) {
+            return;
+        }
         for (PendingTile pending : tiles) {
             BlockEntity blockEntity = level.getBlockEntity(pending.pos());
             if (blockEntity == null) {
@@ -498,7 +504,7 @@ public final class FabricChunkGet extends CharGetBlocks {
             if (snapshotBlocks == null) {
                 snapshotBlocks = captureBlocks();
             }
-            if (historyTilesEnabled()) {
+            if (historyTilesEnabled() && tileOperationsEnabled()) {
                 if (snapshotTiles == null) {
                     snapshotTiles = captureTiles();
                 }
@@ -532,6 +538,11 @@ public final class FabricChunkGet extends CharGetBlocks {
         return config == null || config.historyTiles;
     }
 
+    private static boolean tileOperationsEnabled() {
+        FabricConfiguration config = config();
+        return config == null || config.tileOperations;
+    }
+
     private static boolean historyBiomesEnabled() {
         FabricConfiguration config = config();
         return config == null || config.historyBiomes;
@@ -557,7 +568,8 @@ public final class FabricChunkGet extends CharGetBlocks {
             // setCreateCopy(true) before applying the chunk.
             snapshotBlocks = captureBlocks();
             snapshotBiomes = historyBiomesEnabled() ? captureBiomes() : new BiomeType[0][];
-            snapshotTiles = historyTilesEnabled() ? captureTiles() : Collections.emptyMap();
+            snapshotTiles = historyTilesEnabled() && tileOperationsEnabled()
+                    ? captureTiles() : Collections.emptyMap();
             snapshotEntities = historyEntitiesEnabled() ? captureEntities() : Collections.emptyMap();
         }
         return new FabricChunkGet(chunk, snapshotBlocks, snapshotBiomes, snapshotTiles, snapshotEntities);
@@ -688,6 +700,9 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public Map<BlockVector3, FaweCompoundTag> tiles() {
+        if (!tileOperationsEnabled()) {
+            return Collections.emptyMap();
+        }
         if (snapshotTiles != null) {
             return snapshotTiles;
         }
@@ -696,6 +711,9 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public FaweCompoundTag tile(int x, int y, int z) {
+        if (!tileOperationsEnabled()) {
+            return null;
+        }
         return tiles().get(BlockVector3.at(baseX() + x, y, baseZ() + z));
     }
 

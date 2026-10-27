@@ -34,6 +34,8 @@ public class FabricConfiguration extends PropertiesConfiguration {
 
     /** Capture block entities in history snapshots. */
     public boolean historyTiles = true;
+    /** Apply/copy block entities (containers, signs, etc.). */
+    public boolean tileOperations = true;
     /** Capture biomes in history snapshots. */
     public boolean historyBiomes = true;
     /** Capture entities in history snapshots. Expensive; disabled by default. */
@@ -50,6 +52,7 @@ public class FabricConfiguration extends PropertiesConfiguration {
         creativeEnable = getBool("use-in-creative", false);
         cheatMode = getBool("cheat-mode", false);
         historyTiles = getBool("history.tiles", true);
+        tileOperations = getBool("tiles.operations", true);
         historyBiomes = getBool("history.biomes", true);
         historyEntities = getBool("history.entities", false);
         historyEntityUuidSkip = getBool("history.entity-uuid-skip", true);

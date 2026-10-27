@@ -251,6 +251,7 @@ public class FabricWorldEdit implements ModInitializer {
             .then(Commands.literal("status").executes(ctx -> {
                 ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
                     "FAWE data: tiles=" + config.historyTiles
+                        + ", tile-ops=" + config.tileOperations
                         + ", biomes=" + config.historyBiomes
                         + ", entities=" + config.historyEntities
                         + ", entity-uuid-skip=" + config.historyEntityUuidSkip), false);
@@ -261,6 +262,11 @@ public class FabricWorldEdit implements ModInitializer {
                     ctx.getSource(), config, "history.tiles", true, v -> config.historyTiles = v, "tiles")))
                 .then(Commands.literal("off").executes(ctx -> setHistoryFlag(
                     ctx.getSource(), config, "history.tiles", false, v -> config.historyTiles = v, "tiles"))))
+            .then(Commands.literal("tile-ops")
+                .then(Commands.literal("on").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "tiles.operations", true, v -> config.tileOperations = v, "tile-ops")))
+                .then(Commands.literal("off").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "tiles.operations", false, v -> config.tileOperations = v, "tile-ops"))))
             .then(Commands.literal("biomes")
                 .then(Commands.literal("on").executes(ctx -> setHistoryFlag(
                     ctx.getSource(), config, "history.biomes", true, v -> config.historyBiomes = v, "biomes")))
