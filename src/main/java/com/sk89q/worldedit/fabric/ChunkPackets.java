@@ -19,15 +19,35 @@
 
 package com.sk89q.worldedit.fabric;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundChunksBiomesPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Sends authoritative chunk re-synchronisation packets for edited chunks.
  */
 public final class ChunkPackets {
+
+    /**
+     * Biome edits happen per 4x4x4 quart, so defer the packet until the end of the tick.
+     * One packet per touched chunk instead of one per quart.
+     */
+    private static final Set<LevelChunk> PENDING_BIOMES = ConcurrentHashMap.newKeySet();
 
     private ChunkPackets() {
     }
@@ -39,6 +59,62 @@ public final class ChunkPackets {
         }
         var packet = new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null);
         for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false)) {
+            player.connection.send(packet);
+        }
+    }
+
+    /** Re-sends only the biome palettes of {@code chunk}. */
+    public static void resendBiomes(LevelChunk chunk) {
+        if (!(chunk.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        var packet = ClientboundChunksBiomesPacket.forChunks(List.of(chunk));
+        for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false)) {
+            player.connection.send(packet);
+        }
+    }
+
+    /** Queue a biome re-send for the end of the current server tick. */
+    public static void queueBiomeResend(LevelChunk chunk) {
+        if (chunk.getLevel() instanceof ServerLevel) {
+            PENDING_BIOMES.add(chunk);
+        }
+    }
+
+    /** Called once per server tick. */
+    public static void flushBiomeResends() {
+        if (PENDING_BIOMES.isEmpty()) {
+            return;
+        }
+        Set<LevelChunk> chunks = new HashSet<>(PENDING_BIOMES);
+        PENDING_BIOMES.removeAll(chunks);
+
+        Map<ServerLevel, List<net.minecraft.world.level.chunk.ChunkAccess>> byLevel = new HashMap<>();
+        for (LevelChunk chunk : chunks) {
+            if (chunk.getLevel() instanceof ServerLevel level) {
+                var accessible = level.getChunk(
+                        chunk.getPos().getMinBlockX() >> 4,
+                        chunk.getPos().getMinBlockZ() >> 4,
+                        ChunkStatus.BIOMES, false);
+                if (accessible != null) {
+                    byLevel.computeIfAbsent(level, ignored -> new ArrayList<>()).add(accessible);
+                }
+            }
+        }
+        for (Map.Entry<ServerLevel, List<net.minecraft.world.level.chunk.ChunkAccess>> entry : byLevel.entrySet()) {
+            entry.getKey().getChunkSource().chunkMap.resendBiomesForChunks(entry.getValue());
+        }
+    }
+
+    /** Re-sends one block entity's NBT (contents, sign text, ...). */
+    public static void resendBlockEntity(BlockEntity blockEntity) {
+        if (!(blockEntity.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        var packet = ClientboundBlockEntityDataPacket.create(blockEntity);
+        BlockPos pos = blockEntity.getBlockPos();
+        ChunkPos chunkPos = new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4);
+        for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunkPos, false)) {
             player.connection.send(packet);
         }
     }

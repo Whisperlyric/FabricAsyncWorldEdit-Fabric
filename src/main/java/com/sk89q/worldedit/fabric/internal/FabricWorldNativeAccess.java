@@ -112,6 +112,7 @@ public class FabricWorldNativeAccess implements WorldNativeAccess<LevelChunk, Bl
         var tagValueInput = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), nativeTag);
         tileEntity.loadWithComponents(tagValueInput);
         tileEntity.setChanged();
+        com.sk89q.worldedit.fabric.ChunkPackets.resendBlockEntity(tileEntity);
         return true;
     }
 

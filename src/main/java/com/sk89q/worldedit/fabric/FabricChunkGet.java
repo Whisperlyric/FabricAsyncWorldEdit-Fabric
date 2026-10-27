@@ -403,6 +403,7 @@ public final class FabricChunkGet extends CharGetBlocks {
             blockEntity.loadWithComponents(TagValueInput.create(
                     ProblemReporter.DISCARDING, level.registryAccess(), nativeTag));
             blockEntity.setChanged();
+            ChunkPackets.resendBlockEntity(blockEntity);
         }
     }
 
@@ -410,6 +411,7 @@ public final class FabricChunkGet extends CharGetBlocks {
         for (PendingBiome pending : biomes) {
             setBiomeAt(level, pending.x(), pending.y(), pending.z(), pending.biome());
         }
+        ChunkPackets.queueBiomeResend(chunk);
     }
 
     @SuppressWarnings("unchecked")

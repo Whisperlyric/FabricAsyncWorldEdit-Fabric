@@ -180,6 +180,7 @@ public class FabricWorldEdit implements ModInitializer {
         this.provider = getInitialPermissionsProvider();
 
         ServerTickEvents.END_SERVER_TICK.register(ThreadSafeCache.getInstance());
+        ServerTickEvents.END_SERVER_TICK.register(server -> ChunkPackets.flushBiomeResends());
         CommandRegistrationCallback.EVENT.register(this::registerCommands);
         ServerLifecycleEvents.SERVER_STARTING.register(this::onStartingServer);
         ServerLifecycleEvents.SERVER_STARTED.register(this::onStartServer);

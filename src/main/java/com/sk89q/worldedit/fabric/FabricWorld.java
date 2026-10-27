@@ -240,6 +240,7 @@ public class FabricWorld extends AbstractWorld {
         BlockEntity tile = getWorld().getBlockEntity(FabricAdapter.toBlockPos(position));
         if ((tile instanceof Clearable)) {
             ((Clearable) tile).clearContent();
+            ChunkPackets.resendBlockEntity(tile);
             return true;
         }
         return false;
@@ -273,6 +274,9 @@ public class FabricWorld extends AbstractWorld {
                 .getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id())))
         );
         chunk.markUnsaved();
+        if (chunk instanceof LevelChunk levelChunk) {
+            ChunkPackets.queueBiomeResend(levelChunk);
+        }
         return true;
     }
 
