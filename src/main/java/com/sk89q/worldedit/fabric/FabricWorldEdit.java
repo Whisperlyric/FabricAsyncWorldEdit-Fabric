@@ -235,6 +235,59 @@ public class FabricWorldEdit implements ModInitializer {
                     () -> net.minecraft.network.chat.Component.literal("FAWE edit mode: " + (async ? "async" : "sync")), false);
                 return 1;
             })));
+
+        registerHistoryDataCommand(dispatcher);
+    }
+
+    private void registerHistoryDataCommand(CommandDispatcher<CommandSourceStack> dispatcher) {
+        FabricConfiguration config = getConfig();
+        dispatcher.register(Commands.literal("fawedata")
+            .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
+            .then(Commands.literal("status").executes(ctx -> {
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE data: tiles=" + config.historyTiles
+                        + ", biomes=" + config.historyBiomes
+                        + ", entities=" + config.historyEntities
+                        + ", entity-uuid-skip=" + config.historyEntityUuidSkip), false);
+                return 1;
+            }))
+            .then(Commands.literal("tiles")
+                .then(Commands.literal("on").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.tiles", true, v -> config.historyTiles = v, "tiles")))
+                .then(Commands.literal("off").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.tiles", false, v -> config.historyTiles = v, "tiles"))))
+            .then(Commands.literal("biomes")
+                .then(Commands.literal("on").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.biomes", true, v -> config.historyBiomes = v, "biomes")))
+                .then(Commands.literal("off").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.biomes", false, v -> config.historyBiomes = v, "biomes"))))
+            .then(Commands.literal("entities")
+                .then(Commands.literal("on").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.entities", true, v -> config.historyEntities = v, "entities")))
+                .then(Commands.literal("off").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.entities", false, v -> config.historyEntities = v, "entities"))))
+            .then(Commands.literal("entity-uuid-skip")
+                .then(Commands.literal("on").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.entity-uuid-skip", true,
+                    v -> config.historyEntityUuidSkip = v, "entity-uuid-skip")))
+                .then(Commands.literal("off").executes(ctx -> setHistoryFlag(
+                    ctx.getSource(), config, "history.entity-uuid-skip", false,
+                    v -> config.historyEntityUuidSkip = v, "entity-uuid-skip")))));
+    }
+
+    private static int setHistoryFlag(
+        CommandSourceStack source,
+        FabricConfiguration config,
+        String key,
+        boolean value,
+        java.util.function.Consumer<Boolean> setter,
+        String name
+    ) {
+        setter.accept(value);
+        config.saveBoolean(key, value);
+        source.sendSuccess(
+            () -> net.minecraft.network.chat.Component.literal("FAWE data: " + name + " = " + value), true);
+        return 1;
     }
 
     private FabricPermissionsProvider getInitialPermissionsProvider() {
