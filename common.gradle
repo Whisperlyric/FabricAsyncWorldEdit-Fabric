@@ -107,7 +107,12 @@ jar {
     from({
         configurations.runtimeClasspath.filter {
             it.name in ['FastAsyncWorldEdit-Core-2.16.1.jar', 'FastAsyncWorldEdit-Libs-Core-2.16.1.jar',
-                        'parallelgzip-1.0.5.jar', 'SparseBitSet-1.3.jar']
+                        'parallelgzip-1.0.5.jar', 'SparseBitSet-1.3.jar',
+                        'antlr4-4.13.2.jar', 'antlr4-runtime-4.13.2.jar',
+                        'ST4-4.3.4.jar', 'antlr-runtime-3.5.3.jar',
+                        'rhino-runtime-1.7.15.1.jar',
+                        'jchronic-0.2.4a.jar', 'jlibnoise-1.0.0.jar',
+                        'zstd-jni-1.4.8-1.jar', 'json-simple-1.1.1.jar']
         }.collect { zipTree(it) }
     }) {
         exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/maven/**'
