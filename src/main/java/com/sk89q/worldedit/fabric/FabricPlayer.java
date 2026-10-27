@@ -100,7 +100,7 @@ public class FabricPlayer extends AbstractPlayerActor {
         ServerLevel level = (ServerLevel) FabricAdapter.adapt((World) location.getExtent());
         this.player.teleportTo(
             level,
-            location.getX(), location.getY(), location.getZ(),
+            location.x(), location.y(), location.z(),
             Set.of(),
             location.getYaw(), location.getPitch(),
             true

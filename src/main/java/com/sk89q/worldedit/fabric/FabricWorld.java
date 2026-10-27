@@ -591,7 +591,7 @@ public class FabricWorld extends AbstractWorld {
         if (uuid != null) {
             created.setUUID(uuid);
         }
-        created.setPos(location.getX(), location.getY(), location.getZ());
+        created.setPos(location.x(), location.y(), location.z());
         if (!level.addFreshEntity(created)) {
             return null;
         }
