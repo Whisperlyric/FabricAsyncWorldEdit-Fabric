@@ -335,13 +335,32 @@ public final class FabricChunkGet extends CharGetBlocks {
         List<FaweCompoundTag> pendingEntities = new ArrayList<>(set.entities());
         Set<UUID> entityRemoves = new HashSet<>(set.getEntityRemoves());
 
+        Set<BlockPos> tilePositions = new HashSet<>();
+        for (PendingTile tile : pendingTiles) {
+            tilePositions.add(tile.pos());
+        }
+
         if (!pending.isEmpty()
                 || !pendingTiles.isEmpty()
                 || !pendingBiomes.isEmpty()
                 || !pendingEntities.isEmpty()
                 || !entityRemoves.isEmpty()) {
             ServerLevel level = (ServerLevel) chunk.getLevel();
-            List<PendingBlock> apply = List.copyOf(pending);
+            // Supports (and other plain blocks) must exist before signs/hanging signs
+            // are placed; otherwise their neighbour update pops the sign off again.
+            List<PendingBlock> plainBlocks = new ArrayList<>(pending.size());
+            List<PendingBlock> tiledBlocks = new ArrayList<>();
+            for (PendingBlock block : pending) {
+                if (tilePositions.contains(block.pos())) {
+                    tiledBlocks.add(block);
+                } else {
+                    plainBlocks.add(block);
+                }
+            }
+            List<PendingBlock> apply = new ArrayList<>(plainBlocks.size() + tiledBlocks.size());
+            apply.addAll(plainBlocks);
+            apply.addAll(tiledBlocks);
+            List<PendingBlock> applyBlocks = List.copyOf(apply);
             List<PendingTile> applyTiles = List.copyOf(pendingTiles);
             List<PendingBiome> applyBiomes = List.copyOf(pendingBiomes);
             List<FaweCompoundTag> applyEntities = List.copyOf(pendingEntities);
@@ -349,8 +368,13 @@ public final class FabricChunkGet extends CharGetBlocks {
             CompletableFuture<Void> applied = new CompletableFuture<>();
             level.getServer().execute(() -> {
                 try {
-                    for (PendingBlock p : apply) {
-                        clearContainer(level, p.pos());
+                    for (PendingBlock p : applyBlocks) {
+                        // Clearing a tile container before placing its replacement can
+                        // wipe the shared inventory of a double chest. The NBT applied
+                        // below is authoritative for tile blocks.
+                        if (!tilePositions.contains(p.pos())) {
+                            clearContainer(level, p.pos());
+                        }
                         level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
                     }
                     applyTiles(level, applyTiles);
@@ -408,6 +432,9 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     private void applyBiomes(ServerLevel level, List<PendingBiome> biomes) {
+        if (biomes.isEmpty()) {
+            return;
+        }
         for (PendingBiome pending : biomes) {
             setBiomeAt(level, pending.x(), pending.y(), pending.z(), pending.biome());
         }
