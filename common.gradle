@@ -59,13 +59,15 @@ dependencies {
     implementation "org.anarres:parallelgzip:1.0.5"
     implementation "com.zaxxer:SparseBitSet:1.3"
 
-    // Shared CUI protocol mod (provided at runtime by the WorldEditCUI client's jar-in-jar,
-    // same dependency the official WorldEdit 26.x build declares). Compile-only for normal
-    // builds; also on the dev runtime so runClient satisfies the mod dependency and the
-    // protocol mod registers its channels.
-    compileOnly files(rootProject.file('libs/worldeditcui-protocol-fabric-mc26.1-4.0.3.jar'))
-    runtimeOnly files(rootProject.file('libs/worldeditcui-protocol-fabric-mc26.1-4.0.3.jar'))
-    // CUI rendering client for dev runs (production: install WorldEditCUI in the instance).
+    // Shared CUI protocol library — published by EngineHub on their maven (same
+    // coordinates official WorldEdit 7.4.x uses; mc26.1 variant is API-compatible
+    // across our 26.x nodes). At runtime the worldeditcui_protocol mod is provided
+    // by the WorldEditCUI client's jar-in-jar; in dev runs it comes from this
+    // dependency. The CUI rendering client (below) is dev-only.
+    compileOnly "org.enginehub.worldeditcui-protocol:worldeditcui-protocol-common-mc26.1:4.0.3"
+    compileOnly "org.enginehub.worldeditcui-protocol:worldeditcui-protocol-fabric-mc26.1:4.0.3"
+    runtimeOnly "org.enginehub.worldeditcui-protocol:worldeditcui-protocol-common-mc26.1:4.0.3"
+    runtimeOnly "org.enginehub.worldeditcui-protocol:worldeditcui-protocol-fabric-mc26.1:4.0.3"
     runtimeOnly files(rootProject.file('libs/WorldEditCUI-26.1.1+01.jar'))
 }
 
