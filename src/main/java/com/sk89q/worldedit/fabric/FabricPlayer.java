@@ -40,7 +40,6 @@ import com.sk89q.worldedit.world.World;
 import com.sk89q.worldedit.world.block.BaseBlock;
 import com.sk89q.worldedit.world.block.BlockStateHolder;
 import com.sk89q.worldedit.world.block.BlockTypes;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.MutableComponent;
@@ -124,10 +123,9 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     @Override
     public void dispatchCUIEvent(CUIEvent event) {
-        if (!WECUIPacketHandler.isAvailable()) {
-            return;
-        }
-        ServerPlayNetworking.send(this.player, new CUIPacket(event.getTypeId(), event.getParameters()));
+        // Guarded + isolated in WECUIPacketHandler so this class never touches
+        // CUIPacket when the optional protocol mod is absent.
+        WECUIPacketHandler.dispatch(this.player, event);
     }
 
     @Override

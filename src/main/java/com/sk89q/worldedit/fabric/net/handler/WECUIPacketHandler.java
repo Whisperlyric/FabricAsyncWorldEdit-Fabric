@@ -23,8 +23,10 @@ import com.sk89q.worldedit.LocalSession;
 import com.sk89q.worldedit.fabric.FabricAdapter;
 import com.sk89q.worldedit.fabric.FabricPlayer;
 import com.sk89q.worldedit.fabric.FabricWorldEdit;
+import com.sk89q.worldedit.internal.cui.CUIEvent;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.Context;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerPlayer;
 import org.enginehub.worldeditcui.protocol.CUIPacket;
@@ -38,6 +40,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * registers the {@code worldedit:cui} payload channels, possibly <i>after</i>
  * ours runs — so a failed eager registration is retried on the first player
  * connection instead of taking the whole platform down.
+ *
+ * <p>All {@link CUIPacket} references live in this class only: {@link FabricPlayer}
+ * calls {@link #dispatch(ServerPlayer, CUIEvent)}, which is guarded by
+ * {@link #isAvailable()} so the class never loads CUIPacket when the protocol
+ * mod is absent.</p>
  */
 public final class WECUIPacketHandler {
     private static final boolean AVAILABLE =
@@ -71,6 +78,14 @@ public final class WECUIPacketHandler {
                 }
             }
         });
+    }
+
+    /** Sends a CUI event to the player; no-op when the protocol mod is absent. */
+    public static void dispatch(ServerPlayer player, CUIEvent event) {
+        if (!AVAILABLE) {
+            return;
+        }
+        ServerPlayNetworking.send(player, new CUIPacket(event.getTypeId(), event.getParameters()));
     }
 
     private static boolean tryRegisterReceiver() {
