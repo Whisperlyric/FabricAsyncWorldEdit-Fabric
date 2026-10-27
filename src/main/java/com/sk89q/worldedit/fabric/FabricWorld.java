@@ -74,6 +74,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.worldgen.features.EndFeatures;
 import net.minecraft.data.worldgen.features.TreeFeatures;
@@ -88,6 +89,7 @@ import net.minecraft.util.Util;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntityProcessor;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -113,6 +115,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.level.saveddata.WeatherData;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -131,6 +134,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
@@ -541,8 +545,68 @@ public class FabricWorld extends AbstractWorld {
     @Nullable
     @Override
     public Entity createEntity(Location location, BaseEntity entity) {
-        // Entity creation changed across 26.x; platform base does not need it yet.
-        return null;
+        return createEntity(location, entity, uuidFromNbt(entity));
+    }
+
+    @Nullable
+    private static UUID uuidFromNbt(BaseEntity entity) {
+        if (entity == null || entity.getNbt() == null) {
+            return null;
+        }
+        net.minecraft.nbt.CompoundTag tag = NBTConverter.toNative(entity.getNbt());
+        return tag.getIntArray("UUID").map(UUIDUtil::uuidFromIntArray).orElse(null);
+    }
+    @Nullable
+    @Override
+    public Entity createEntity(Location location, BaseEntity entity, @Nullable UUID uuid) {
+        if (entity == null || !(getWorld() instanceof ServerLevel level)) {
+            return null;
+        }
+        EntityType<?> type = level.registryAccess()
+                .lookupOrThrow(Registries.ENTITY_TYPE)
+                .getValue(Identifier.parse(entity.getType().id()));
+        if (type == null) {
+            return null;
+        }
+        LinCompoundTag linTag = entity.getNbt();
+        net.minecraft.nbt.CompoundTag nativeTag = linTag == null
+                ? new net.minecraft.nbt.CompoundTag()
+                : NBTConverter.toNative(linTag);
+        nativeTag.putString("id", entity.getType().id());
+        // Copy/paste/API creates a fresh identity; history restore passes the exact UUID.
+        removeUnwantedEntityTagsRecursively(nativeTag);
+        if (uuid != null) {
+            var existing = level.getEntity(uuid);
+            FabricConfiguration config = FabricWorldEdit.inst == null ? null : FabricWorldEdit.inst.getConfig();
+            if (existing != null && (config == null || config.historyEntityUuidSkip)) {
+                return new FabricEntity(existing);
+            }
+            nativeTag.putIntArray("UUID", UUIDUtil.uuidToIntArray(uuid));
+        }
+        var created = EntityType.loadEntityRecursive(
+                type, nativeTag, level, EntitySpawnReason.COMMAND, EntityProcessor.NOP);
+        if (created == null) {
+            return null;
+        }
+        if (uuid != null) {
+            created.setUUID(uuid);
+        }
+        created.setPos(location.getX(), location.getY(), location.getZ());
+        if (!level.addFreshEntity(created)) {
+            return null;
+        }
+        return new FabricEntity(created);
+    }
+
+    @Override
+    public void removeEntity(int x, int y, int z, UUID uuid) {
+        if (uuid == null) {
+            return;
+        }
+        var entity = getWorld().getEntity(uuid);
+        if (entity != null) {
+            entity.remove(net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+        }
     }
 
     private void removeUnwantedEntityTagsRecursively(net.minecraft.nbt.CompoundTag tag) {

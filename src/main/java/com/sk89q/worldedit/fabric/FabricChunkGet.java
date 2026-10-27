@@ -281,26 +281,132 @@ public final class FabricChunkGet extends CharGetBlocks {
             }
         }
 
-        if (!pending.isEmpty()) {
+        if (!pending.isEmpty()
+                || !set.tiles().isEmpty()
+                || set.getBiomes() != null
+                || !set.entities().isEmpty()
+                || !set.getEntityRemoves().isEmpty()) {
             ServerLevel level = (ServerLevel) chunk.getLevel();
             List<Pending> apply = List.copyOf(pending);
+            CompletableFuture<Void> applied = new CompletableFuture<>();
             level.getServer().execute(() -> {
-                for (Pending p : apply) {
-                    level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
-                }
-                if (async) {
-                    ChunkPackets.resend(chunk);
-                }
-                if (finalize != null) {
-                    finalize.run();
+                try {
+                    for (Pending p : apply) {
+                        level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
+                    }
+                    applyTiles(level, set);
+                    applyBiomes(level, set);
+                    applyEntities(level, set);
+                    if (async) {
+                        ChunkPackets.resend(chunk);
+                    }
+                    if (finalize != null) {
+                        finalize.run();
+                    }
+                    applied.complete(null);
+                } catch (Throwable t) {
+                    applied.completeExceptionally(t);
                 }
             });
-        } else if (finalize != null) {
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            T future = (T) (java.util.concurrent.Future) applied;
+            return future;
+        }
+        if (finalize != null) {
             finalize.run();
         }
         @SuppressWarnings({"unchecked", "rawtypes"})
         T future = (T) (java.util.concurrent.Future) CompletableFuture.completedFuture(null);
         return future;
+    }
+
+    private void applyTiles(ServerLevel level, IChunkSet set) {
+        for (Map.Entry<BlockVector3, FaweCompoundTag> entry : set.tiles().entrySet()) {
+            BlockVector3 pos = entry.getKey();
+            BlockPos worldPos = new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z());
+            BlockEntity blockEntity = level.getBlockEntity(worldPos);
+            if (blockEntity == null) {
+                continue;
+            }
+            var nativeTag = NBTConverter.toNative(entry.getValue().linTag());
+            blockEntity.loadWithComponents(TagValueInput.create(
+                    ProblemReporter.DISCARDING, level.registryAccess(), nativeTag));
+            blockEntity.setChanged();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void applyBiomes(ServerLevel level, IChunkSet set) {
+        BiomeType[][] biomes = set.getBiomes();
+        if (biomes == null) {
+            return;
+        }
+        int minSection = set.getMinSectionPosition();
+        for (int layer = minSection; layer <= set.getMaxSectionPosition(); layer++) {
+            if (!set.hasBiomes(layer)) {
+                continue;
+            }
+            int offset = layer - minSection;
+            if (offset < 0 || offset >= biomes.length || biomes[offset] == null) {
+                continue;
+            }
+            BiomeType[] section = biomes[offset];
+            int index = 0;
+            int sectionY = layer << 4;
+            for (int y = 0; y < 16; y += 4) {
+                for (int z = 0; z < 16; z += 4) {
+                    for (int x = 0; x < 16; x += 4, index++) {
+                        BiomeType biome = section[index];
+                        if (biome != null) {
+                            setBiomeAt(level, baseX() + x, sectionY + y, baseZ() + z, biome);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void setBiomeAt(ServerLevel level, int x, int y, int z, BiomeType biome) {
+        LevelChunk target = level.getChunk(x >> 4, z >> 4);
+        LevelChunkSection section = target.getSection(target.getSectionIndex(y));
+        PalettedContainer<Holder<Biome>> biomes = (PalettedContainer<Holder<Biome>>) section.getBiomes();
+        Holder<Biome> holder = level.registryAccess()
+                .lookup(Registries.BIOME)
+                .orElseThrow()
+                .getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id())));
+        biomes.getAndSetUnchecked(x & 3, y & 3, z & 3, holder);
+        target.markUnsaved();
+    }
+
+    private void applyEntities(ServerLevel level, IChunkSet set) {
+        for (UUID uuid : set.getEntityRemoves()) {
+            var entity = level.getEntity(uuid);
+            if (entity != null) {
+                entity.remove(net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+            }
+        }
+        for (FaweCompoundTag tag : set.entities()) {
+            net.minecraft.nbt.CompoundTag nativeTag = NBTConverter.toNative(tag.linTag());
+            // Paste/edit sets get a fresh identity. Undo/redo restores use
+            // World.createEntity(location, state, uuid) instead of this path.
+            nativeTag.remove("UUID");
+            nativeTag.remove("UUIDMost");
+            nativeTag.remove("UUIDLeast");
+            nativeTag.remove("PersistentIDMSB");
+            nativeTag.remove("PersistentIDLSB");
+            var input = TagValueInput.create(
+                    ProblemReporter.DISCARDING, level.registryAccess(), nativeTag);
+            var type = EntityType.by(input).orElse(null);
+            if (type == null) {
+                continue;
+            }
+            var entity = EntityType.loadEntityRecursive(
+                    type, nativeTag, level, EntitySpawnReason.COMMAND, EntityProcessor.NOP);
+            if (entity != null) {
+                level.addFreshEntity(entity);
+            }
+        }
     }
 
     /** The acting player of the command that triggered this apply, if attributable. */
