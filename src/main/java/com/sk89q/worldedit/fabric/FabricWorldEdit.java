@@ -190,6 +190,8 @@ public class FabricWorldEdit implements ModInitializer {
         UseBlockCallback.EVENT.register(this::onRightClickBlock);
         UseItemCallback.EVENT.register(this::onRightClickItem);
         LOGGER.info("WorldEdit for Fabric (version " + getInternalVersion() + ") is loaded");
+
+
         // Sodium 0.9.x 的 NVIDIA 驱动规避（GL_DEBUG_OUTPUT_SYNCHRONOUS + 线程化优化禁用）
         // 会把 263 mods 的启动 GL 调用全部串行化——本实例实测启动挂起数分钟。
         // 通过反射清空其 workaround 集合（Sodium 无配置开关；该集合 entrypoint 阶段填充后不再变化）。
@@ -198,13 +200,14 @@ public class FabricWorldEdit implements ModInitializer {
                 "net.caffeinemc.mods.sodium.client.compatibility.workarounds.Workarounds");
             java.lang.reflect.Field field = workarounds.getDeclaredField("ACTIVE_WORKAROUNDS");
             field.setAccessible(true);
-            java.util.concurrent.atomic.AtomicReference<?> ref =
-                (java.util.concurrent.atomic.AtomicReference<?>) field.get(null);
-            java.util.Set<?> active = (java.util.Set<?>) ref.get();
-            if (active != null && !active.isEmpty()) {
-                active.clear();
-                LOGGER.info("Sodium driver workarounds cleared (GL sync workaround disabled)");
-            }
+            @SuppressWarnings("unchecked")
+            java.util.concurrent.atomic.AtomicReference<java.util.Set<?>> ref =
+                (java.util.concurrent.atomic.AtomicReference<java.util.Set<?>>) field.get(null);
+            // Sodium 的集合是 unmodifiable 包装（clear() 会抛）；改为原子替换整个引用值。
+            // 时机：本入口点运行时 Sodium 的 init 已填充完毕（23:09 会话实证：非空），
+            // 替换后不会被重新填充——GL 上下文创建（所有 entrypoint 之后）读到空集。
+            ref.set(java.util.Collections.emptySet());
+            LOGGER.info("Sodium driver workarounds cleared (GL sync workaround disabled)");
         } catch (ClassNotFoundException ignored) {
             // Sodium 未安装——无需处理
         } catch (ReflectiveOperationException | RuntimeException e) {
