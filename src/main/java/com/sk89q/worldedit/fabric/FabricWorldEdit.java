@@ -190,6 +190,26 @@ public class FabricWorldEdit implements ModInitializer {
         UseBlockCallback.EVENT.register(this::onRightClickBlock);
         UseItemCallback.EVENT.register(this::onRightClickItem);
         LOGGER.info("WorldEdit for Fabric (version " + getInternalVersion() + ") is loaded");
+        // Sodium 0.9.x 的 NVIDIA 驱动规避（GL_DEBUG_OUTPUT_SYNCHRONOUS + 线程化优化禁用）
+        // 会把 263 mods 的启动 GL 调用全部串行化——本实例实测启动挂起数分钟。
+        // 通过反射清空其 workaround 集合（Sodium 无配置开关；该集合 entrypoint 阶段填充后不再变化）。
+        try {
+            Class<?> workarounds = Class.forName(
+                "net.caffeinemc.mods.sodium.client.compatibility.workarounds.Workarounds");
+            java.lang.reflect.Field field = workarounds.getDeclaredField("ACTIVE_WORKAROUNDS");
+            field.setAccessible(true);
+            java.util.concurrent.atomic.AtomicReference<?> ref =
+                (java.util.concurrent.atomic.AtomicReference<?>) field.get(null);
+            java.util.Set<?> active = (java.util.Set<?>) ref.get();
+            if (active != null && !active.isEmpty()) {
+                active.clear();
+                LOGGER.info("Sodium driver workarounds cleared (GL sync workaround disabled)");
+            }
+        } catch (ClassNotFoundException ignored) {
+            // Sodium 未安装——无需处理
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOGGER.warn("Failed to clear Sodium workarounds", e);
+        }
         // 注意：不要在此处（平台注册前）触发 Settings/TranslationManager 等需要
         // CONFIGURATION capability 的调用——懒引用会缓存 NoCapablePlatformException，
         // 导致整个会话翻译/配置永久失效（表现为消息回退英文）。
