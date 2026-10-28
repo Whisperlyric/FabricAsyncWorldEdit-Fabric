@@ -487,8 +487,10 @@ public class FabricWorld extends AbstractWorld {
     @Override
     public BaseBlock getFullBlock(BlockVector3 position) {
         BlockPos pos = new BlockPos(position.x(), position.y(), position.z());
-        // Avoid creation by using the CHECK mode -- if it's needed, it'll be re-created anyways
         BlockEntity tile = ((LevelChunk) getWorld().getChunk(pos)).getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
+        if (tile == null) {
+            tile = getWorld().getChunkAt(pos).getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
+        }
 
         if (tile != null) {
             var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, getWorld().registryAccess());
