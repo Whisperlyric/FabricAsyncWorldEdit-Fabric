@@ -36,6 +36,7 @@ import com.sk89q.worldedit.util.Location;
 import com.sk89q.worldedit.util.formatting.WorldEditText;
 import com.sk89q.worldedit.util.formatting.component.TextUtils;
 import com.sk89q.worldedit.util.formatting.text.Component;
+import com.sk89q.worldedit.util.formatting.text.TranslatableComponent;
 import com.sk89q.worldedit.util.formatting.text.serializer.gson.GsonComponentSerializer;
 import com.sk89q.worldedit.world.World;
 import com.sk89q.worldedit.world.block.BaseBlock;
@@ -164,7 +165,10 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     @Override
     public void print(Component component) {
-        var formatted = Caption.color(WorldEditText.format(component, getLocale()));
+        // FAWE start - Add FAWE prefix to all messages（与 FAWE bukkit 的 print 一致，
+        // 消息经 fawe.prefix 模板获得 [FAWE] 前缀与默认灰/红样式）
+        var withPrefix = TranslatableComponent.of("prefix", component);
+        var formatted = Caption.color(WorldEditText.format(withPrefix, getLocale()), getLocale());
         this.player.sendSystemMessage(ComponentConverter.Serializer.fromJson(
             GsonComponentSerializer.INSTANCE.serialize(formatted),
             player.level().registryAccess()
