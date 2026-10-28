@@ -45,7 +45,7 @@ public final class EditModeRegistry {
         return playerId != null && ASYNC_BY_PLAYER.getOrDefault(playerId, false);
     }
 
-    public static void set(UUID playerId, boolean async) {
+    public static void setAsync(UUID playerId, boolean async) {
         ASYNC_BY_PLAYER.put(playerId, async);
     }
 }

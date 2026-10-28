@@ -222,14 +222,14 @@ public class FabricWorldEdit implements ModInitializer {
             .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             .then(Commands.literal("sync").executes(ctx -> {
                 java.util.UUID uuid = ctx.getSource().getPlayerOrException().getUUID();
-                EditModeRegistry.set(uuid, false);
+                EditModeRegistry.setAsync(uuid, false);
                 ctx.getSource().sendSuccess(
                     () -> net.minecraft.network.chat.Component.literal("FAWE edit mode: sync (immediate block updates)"), true);
                 return 1;
             }))
             .then(Commands.literal("async").executes(ctx -> {
                 java.util.UUID uuid = ctx.getSource().getPlayerOrException().getUUID();
-                EditModeRegistry.set(uuid, true);
+                EditModeRegistry.setAsync(uuid, true);
                 ctx.getSource().sendSuccess(
                     () -> net.minecraft.network.chat.Component.literal("FAWE edit mode: async (batched chunk re-sends)"), true);
                 return 1;
