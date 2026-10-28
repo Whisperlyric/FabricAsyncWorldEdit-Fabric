@@ -178,6 +178,7 @@ public final class FabricChunkGet extends CharGetBlocks {
         if (!tileOperationsEnabled()) {
             return getBlock(x, y, z).toBaseBlock();
         }
+        BlockPos pos = new BlockPos(baseX() + x, y, baseZ() + z);
         if (snapshotBlocks != null) {
             if (snapshotTiles != null) {
                 FaweCompoundTag tag = snapshotTiles.get(BlockVector3.at(baseX() + x, y, baseZ() + z));
@@ -185,10 +186,15 @@ public final class FabricChunkGet extends CharGetBlocks {
                     return getBlock(x, y, z).toBaseBlock(LazyReference.from(tag::linTag));
                 }
             }
+            // If the pre-edit snapshot missed a tile, still read the live block
+            // entity for copy. Losing NBT here is worse than a stale history entry.
+            BlockEntity live = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
+            if (live != null) {
+                return FabricAdapter.adapt(live);
+            }
             return getBlock(x, y, z).toBaseBlock();
         }
-        BlockPos pos = new BlockPos(baseX() + x, y, baseZ() + z);
-        BlockEntity blockEntity = chunk.getBlockEntity(pos);
+        BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
         if (blockEntity != null) {
             return FabricAdapter.adapt(blockEntity);
         }
@@ -568,26 +574,20 @@ public final class FabricChunkGet extends CharGetBlocks {
             if (snapshotBlocks == null) {
                 snapshotBlocks = captureBlocks();
             }
-            if (historyTilesEnabled() && tileOperationsEnabled()) {
+            // Clipboard reads also use this snapshot. The history toggles must
+            // not decide what copy/paste can see, or //copy silently loses tiles.
+            if (tileOperationsEnabled()) {
                 if (snapshotTiles == null) {
                     snapshotTiles = captureTiles();
                 }
             } else {
                 snapshotTiles = Collections.emptyMap();
             }
-            if (historyBiomesEnabled()) {
-                if (snapshotBiomes == null) {
-                    snapshotBiomes = captureBiomes();
-                }
-            } else {
-                snapshotBiomes = new BiomeType[0][];
+            if (snapshotBiomes == null) {
+                snapshotBiomes = captureBiomes();
             }
-            if (historyEntitiesEnabled()) {
-                if (snapshotEntities == null) {
-                    snapshotEntities = captureEntities();
-                }
-            } else {
-                snapshotEntities = Collections.emptyMap();
+            if (snapshotEntities == null) {
+                snapshotEntities = captureEntities();
             }
         }
         return 0;
@@ -631,10 +631,9 @@ public final class FabricChunkGet extends CharGetBlocks {
             // still better than returning null, but history should call
             // setCreateCopy(true) before applying the chunk.
             snapshotBlocks = captureBlocks();
-            snapshotBiomes = historyBiomesEnabled() ? captureBiomes() : new BiomeType[0][];
-            snapshotTiles = historyTilesEnabled() && tileOperationsEnabled()
-                    ? captureTiles() : Collections.emptyMap();
-            snapshotEntities = historyEntitiesEnabled() ? captureEntities() : Collections.emptyMap();
+            snapshotBiomes = captureBiomes();
+            snapshotTiles = tileOperationsEnabled() ? captureTiles() : Collections.emptyMap();
+            snapshotEntities = captureEntities();
         }
         return new FabricChunkGet(chunk, snapshotBlocks, snapshotBiomes, snapshotTiles, snapshotEntities);
     }
