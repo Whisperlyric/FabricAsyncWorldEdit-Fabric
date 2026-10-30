@@ -326,9 +326,11 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     private FabricPermissionsProvider getInitialPermissionsProvider() {
-        // Lucko's Fabric permissions API currently targets older Minecraft
-        // mappings; use the vanilla OP/creative provider until it is ported.
-        return new FabricPermissionsProvider.VanillaPermissionsProvider(platform);
+        FabricPermissionsProvider vanilla = new FabricPermissionsProvider.VanillaPermissionsProvider(platform);
+        // fabric-api 内置权限模块可用时走它（LuckPerms Fabric 等权限 mod 生效），
+        // 否则保持原版 op/creative 判定。
+        FabricPermissionsProvider viaApi = FabricPermissionsProvider.FabricApiPermissionsProvider.create(vanilla);
+        return viaApi != null ? viaApi : vanilla;
     }
 
     private void setupRegistries(MinecraftServer server) {
