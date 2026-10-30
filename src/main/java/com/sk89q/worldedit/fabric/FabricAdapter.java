@@ -200,8 +200,16 @@ public final class FabricAdapter {
         var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, registries);
         blockEntity.saveWithoutMetadata(tagValueOutput);
         net.minecraft.nbt.CompoundTag savedNative = tagValueOutput.buildResult();
-
-        return worldEdit.toBaseBlock(LazyReference.from(() -> NBTConverter.fromNative(savedNative)));
+        // eager 求值：原 LazyReference 延迟到 queue 线程求值，部分 tile（铜箱/告示牌）
+        // 在该时点返回 null 导致 setTile 被跳过。立即转换，异常当场暴露。
+        try {
+            var linTag = NBTConverter.fromNative(savedNative);
+            return worldEdit.toBaseBlock(LazyReference.computed(linTag));
+        } catch (Throwable t) {
+            com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().error(
+                "[FAWE-ADAPT] lin转换失败 pos={}", blockEntity.getBlockPos(), t);
+            return worldEdit.toBaseBlock();
+        }
     }
 
     public static Block adapt(BlockType blockType) {
