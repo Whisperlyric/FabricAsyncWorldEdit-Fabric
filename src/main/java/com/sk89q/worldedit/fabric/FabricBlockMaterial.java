@@ -21,6 +21,7 @@ package com.sk89q.worldedit.fabric;
 
 import com.sk89q.worldedit.world.registry.BlockMaterial;
 import com.sk89q.worldedit.world.registry.PassthroughBlockMaterial;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.PushReaction;
 
@@ -91,6 +92,17 @@ public class FabricBlockMaterial extends PassthroughBlockMaterial {
     @Override
     public boolean isReplacedDuringPlacement() {
         return block.canBeReplaced();
+    }
+
+    /**
+     * 不得回落到 bundled JSON（FAWE 内置注册表停留在 1.21.4 数据版本，
+     * 告示牌标记为 false、26.x 新方块如铜箱子缺失）——FAWE 剪贴板读回
+     * （toBaseBlock）以 hasContainer() 门控 tile/NBT 重新挂载，漏判会静默
+     * 丢失告示牌文字与箱子内容物。以原版 EntityBlock 为准。
+     */
+    @Override
+    public boolean hasContainer() {
+        return this.block.getBlock() instanceof EntityBlock;
     }
 
 }
