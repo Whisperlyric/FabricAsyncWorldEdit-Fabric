@@ -449,5 +449,9 @@
     "worldedit.cli.stopping": "正在停止！",
     "worldedit.cli.unknown-command": "未知的指令！",
     "worldedit.version.bukkit.unsupported-adapter": "当前WorldEdit版本不能完全支持您的Bukkit版本。实体方块(例如箱子)中将不会有物品，方块属性(例如朝向)将会遗失，以及很多其他特性可能均已经失效。请更新WorldEdit以恢复这些功能：\n{0}",
-    "worldedit.bukkit.no-edit-without-adapter": "在不支持的版本上的编辑被禁用。"
+    "worldedit.bukkit.no-edit-without-adapter": "在不支持的版本上的编辑被禁用。",
+    "fawe.worldedit.copy.command.copy": "{0} 个方块已被复制。",
+    "fawe.worldedit.paste.command.paste": "成功将剪贴簿的内容粘贴至坐标{0}",
+    "fawe.tips.tip.copypaste": "提示：用 //br copypaste 点击粘贴",
+    "fawe.tips.tip.lazycut": "提示：使用 //lazycut 更安全"
 }
