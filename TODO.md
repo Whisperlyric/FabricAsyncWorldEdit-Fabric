@@ -11,6 +11,5 @@
    `Carpet-Hfut-Addition-master/docs/cui-photon-compat-design.md`）。
 9. **`//regen` 未移植**：`FabricWorld.doRegen` 显式抛 UnsupportedOperationException（对照 Bukkit 适配器的 Regenerator）。
 10. **树木/结构生成空实现**：`generateTree/generateFeature/generateStructure` 返回 false，`//forest` 等不可用。
-11. **权限仅原版 op 等级**：官方 WE 7.4.6 带 LuckPerms 集成（`LuckoFabricPermissionsProvider`），可照搬。
-12. **左键空气工具 mixin 缺**：官方 `MixinServerGamePacketListenerImpl`（`onLeftClickAir`/挥动包抑制）未移植，影响 superpickaxe 类交互。
-13. **`fawe.*` 消息仅 4 个常用键有中文**（copy/paste/两 tip，见 `lang/zh-CN/strings.json`）：FAWE 官方渠道无 `fawe.*` 翻译，其余 ~216 键仍英文，按需补。
+11. ✅ **权限集成 fabric-api 权限模块**（已实现，`12468d7`）：`FabricApiPermissionsProvider` 走 fabric-permission-api-v1（LuckPerms Fabric 等权限 mod 生效，查不到回落原版 op）；模块缺失时自动回落，三版本零编译耦合。待实测：装权限 mod 授权后命令应放行。
+12. ✅ **左键空气工具 mixin**（已实现，`b1cac17`）：`MixinServerGamePacketListenerImpl` 多候选方法名 + `resetLastActionTime` 稳定锚点，免 `//#if` 适配 26.3 改名。待实测：superpickaxe/浮空左键工具。
