@@ -44,8 +44,15 @@ public final class EditModeRegistry {
     /**
      * 默认 async：方块静默批量写入 + 分块重发（跳过逐块邻居更新），
      * sync 仅作视觉回退选项（原版逐块观感，带邻居更新，大编辑显著变慢）。
+     *
+     * <p>playerId 为 null（fast 路径下 actor 上下文不随队列线程传递等场景）
+     * 必须直接返回默认值——null 打进 ConcurrentHashMap 会抛 NPE 并中断
+     * call()，导致 FAWE 计数成功但方块不落地（2026-10-31 25M 方块事故）。
      */
     public static boolean isAsync(UUID playerId) {
+        if (playerId == null) {
+            return true;
+        }
         return ASYNC_BY_PLAYER.getOrDefault(playerId, true);
     }
 
