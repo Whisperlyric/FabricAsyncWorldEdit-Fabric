@@ -78,12 +78,26 @@ public final class WECUIPacketHandler {
         // events once a session is marked CUI-capable, and some clients (or a
         // client joining before the receiver) may never deliver their own
         // handshake. Idempotent.
+        //
+        // 握手串必须是 "v|<版本>" 而非 "init|..."：LocalSession 对无 CUI 支持的
+        // 会话只解析 "v" 前缀（置位 + 重发选区），"init" 会被静默忽略。
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.player;
-            LocalSession session = FabricWorldEdit.inst.getSession(player);
-            String handshake = "init|" + CUIPacket.protocolVersion();
-            session.handleCUIInitializationMessage(handshake, FabricAdapter.adaptPlayer(player));
+            reinitialize(player);
         });
+    }
+
+    /**
+     * 重新握手并重发当前选区（s + 各点）。用于客户端 CUI 渲染状态丢失后的
+     * 服务端侧自救：{@code /fawecui}。
+     */
+    public static void reinitialize(ServerPlayer player) {
+        if (!AVAILABLE) {
+            return;
+        }
+        LocalSession session = FabricWorldEdit.inst.getSession(player);
+        String handshake = "v|" + CUIPacket.protocolVersion();
+        session.handleCUIInitializationMessage(handshake, FabricAdapter.adaptPlayer(player));
     }
 
     /** Sends a CUI event to the player; no-op when the protocol mod is absent. */
