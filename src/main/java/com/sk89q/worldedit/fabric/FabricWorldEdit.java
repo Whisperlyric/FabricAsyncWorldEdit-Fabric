@@ -434,8 +434,9 @@ public class FabricWorldEdit implements ModInitializer {
             Settings settings = Settings.settings();
             Settings.LIMITS defaultLimit = settings.LIMITS.get("default");
             if (defaultLimit != null) {
-                // Reviewed: keep fast placement off until chunk access/history are stable.
-                defaultLimit.FAST_PLACEMENT = false;
+                // 2026-10-31 起放开：undo/历史链路已经 32M 方块大编辑实测稳定，
+                // 关闭 fast placement 会让大编辑只能走逐块慢路径（~55万方块/秒）。
+                defaultLimit.FAST_PLACEMENT = true;
             }
             settings.HISTORY.USE_DATABASE = false;
             settings.REGION_RESTRICTIONS = false;

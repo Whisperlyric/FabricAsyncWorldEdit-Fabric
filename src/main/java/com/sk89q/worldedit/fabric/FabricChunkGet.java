@@ -450,8 +450,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                 continue;
             }
             var nativeTag = NBTConverter.toNative(pending.tag().linTag());
-            // 诊断：ProblemReporter.Collector 会把 loadWithComponents 丢弃的字段/原因
-            // 记录下来（DISCARDING 则完全静默）——铜箱/告示牌内容物丢失的定位探针。
+            // Collector 会把 loadWithComponents 丢弃的字段/原因记录下来（DISCARDING 则完全静默）。
             var problems = new ProblemReporter.Collector();
             blockEntity.loadWithComponents(TagValueInput.create(
                     problems, level.registryAccess(), nativeTag));
