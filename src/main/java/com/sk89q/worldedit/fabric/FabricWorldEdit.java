@@ -265,6 +265,17 @@ public class FabricWorldEdit implements ModInitializer {
                 return 1;
             })));
 
+        // CUI 渲染状态丢失后的自救：重新握手并重发当前选区。
+        dispatcher.register(Commands.literal("fawecui")
+            .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
+            .executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                WECUIPacketHandler.reinitialize(player);
+                ctx.getSource().sendSuccess(
+                    () -> net.minecraft.network.chat.Component.literal("FAWE CUI: handshake re-sent, selection re-dispatched"), false);
+                return 1;
+            }));
+
         registerHistoryDataCommand(dispatcher);
     }
 
