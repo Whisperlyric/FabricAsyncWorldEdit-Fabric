@@ -475,7 +475,8 @@ public final class FabricChunkGet extends CharGetBlocks {
         net.minecraft.world.level.block.state.BlockState old = section.setBlockState(
                 pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, newState);
         for (Map.Entry<Heightmap.Types, Heightmap> e : chunk.getHeightmaps()) {
-            e.getValue().update(pos.getX(), pos.getY(), pos.getZ(), newState);
+            // 26.1.2 Heightmap.update 收区块本地 x/z（vanilla 传 getX()&15）+ 世界 y
+            e.getValue().update(pos.getX() & 15, pos.getY(), pos.getZ() & 15, newState);
         }
         boolean isEmpty = section.hasOnlyAir();
         if (wasEmpty != isEmpty) {
