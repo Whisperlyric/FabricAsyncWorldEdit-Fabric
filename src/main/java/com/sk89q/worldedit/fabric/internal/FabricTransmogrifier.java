@@ -123,7 +123,18 @@ public class FabricTransmogrifier {
         return newState;
     }
 
+    /**
+     * WE BlockState 为 interned 实例（BlockTypesCache），值语义缓存安全：
+     * 重复方块（大编辑常态）的 transmog 退化为一次查表。
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<BlockState, net.minecraft.world.level.block.state.BlockState> TO_MINECRAFT_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     public static net.minecraft.world.level.block.state.BlockState transmogToMinecraft(BlockState blockState) {
+        return TO_MINECRAFT_CACHE.computeIfAbsent(blockState, FabricTransmogrifier::computeToMinecraft);
+    }
+
+    private static net.minecraft.world.level.block.state.BlockState computeToMinecraft(BlockState blockState) {
         Block mcBlock = FabricAdapter.adapt(blockState.getBlockType());
         net.minecraft.world.level.block.state.BlockState newState = mcBlock.defaultBlockState();
         Map<Property<?>, Object> states = blockState.getStates();
