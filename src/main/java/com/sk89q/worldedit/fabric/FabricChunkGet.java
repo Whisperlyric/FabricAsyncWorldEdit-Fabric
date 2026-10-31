@@ -28,6 +28,7 @@ import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockTypesCache;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -43,6 +44,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.lighting.LightEngine;
+import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -376,14 +379,38 @@ public final class FabricChunkGet extends CharGetBlocks {
                 // 阶段隔离：任一子阶段失败不再吞掉后续步骤，日志直接点名断点。
                 var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
                 try {
-                    for (PendingBlock p : applyBlocks) {
-                        // Clearing a tile container before placing its replacement can
-                        // wipe the shared inventory of a double chest. The NBT applied
-                        // below is authoritative for tile blocks.
-                        if (!tilePositions.contains(p.pos())) {
-                            clearContainer(level, p.pos());
+                    if (async) {
+                        // 快路径：绕过 ServerLevel.setBlock，直接写 section 调色板。
+                        // 每方块成本从"调色板+光照检查+独立客户端包+markAndNotify"
+                        // 降为"调色板写 + 4 高度图 update"，客户端同步改为每区块
+                        // 一个整块包（tick 尾 flush）。
+                        LevelChunkSection section = null;
+                        int sectionIndex = Integer.MIN_VALUE;
+                        for (PendingBlock p : applyBlocks) {
+                            // Clearing a tile container before placing its replacement can
+                            // wipe the shared inventory of a double chest. The NBT applied
+                            // below is authoritative for tile blocks.
+                            if (!tilePositions.contains(p.pos())) {
+                                clearContainer(level, p.pos());
+                            }
+                            int idx = chunk.getSectionIndex(p.pos().getY());
+                            if (idx != sectionIndex) {
+                                section = chunk.getSection(idx);
+                                sectionIndex = idx;
+                            }
+                            applyBlockDirect(level, chunk, section, p);
                         }
-                        level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
+                        chunk.markUnsaved();
+                    } else {
+                        for (PendingBlock p : applyBlocks) {
+                            // Clearing a tile container before placing its replacement can
+                            // wipe the shared inventory of a double chest. The NBT applied
+                            // below is authoritative for tile blocks.
+                            if (!tilePositions.contains(p.pos())) {
+                                clearContainer(level, p.pos());
+                            }
+                            level.setBlock(p.pos(), FabricAdapter.adapt(p.state()), flags);
+                        }
                     }
                 } catch (Throwable t) {
                     log.error("[FAWE-APPLY] blocks 阶段失败（{} 块）", applyBlocks.size(), t);
@@ -405,7 +432,9 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 try {
                     if (async) {
-                        ChunkPackets.resend(chunk);
+                        // 直接写入路径不产生逐块客户端包，统一走 tick 尾整块重发
+                        // （光照队列已在该 tick 处理，重发包携带编辑后的光照）。
+                        ChunkPackets.queueChunkResend(chunk);
                     }
                     if (finalize != null) {
                         finalize.run();
@@ -425,6 +454,52 @@ public final class FabricChunkGet extends CharGetBlocks {
         @SuppressWarnings({"unchecked", "rawtypes"})
         T future = (T) (java.util.concurrent.Future) CompletableFuture.completedFuture(null);
         return future;
+    }
+
+    /**
+     * 直接写 section 调色板并复刻 vanilla {@code LevelChunk.setBlockState}
+     * 中与大编辑相关的最小伴随集（按 vanilla 顺序）：4 高度图 update →
+     * section 空气态翻转通知（光照 no-skip + 客户端渲染）→ 光照属性变化
+     * checkBlock 排队 → 旧 BE 移除 / 新 BE 创建。
+     *
+     * <p>跳过 onPlace / 邻居更新 / POI / affectNeighborsAfterRemoval——
+     * async 大编辑语义本就不做物理结算。客户端同步由 tick 尾的整块重发承担，
+     * 不在此处逐块发包。
+     */
+    private static void applyBlockDirect(ServerLevel level, LevelChunk chunk,
+            LevelChunkSection section, PendingBlock p) {
+        BlockPos pos = p.pos();
+        // WE 与 vanilla 的 BlockState 同名，文件内 import 的是 WE 的，vanilla 用全限定
+        net.minecraft.world.level.block.state.BlockState newState = FabricAdapter.adapt(p.state());
+        boolean wasEmpty = section.hasOnlyAir();
+        net.minecraft.world.level.block.state.BlockState old = section.setBlockState(
+                pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, newState);
+        for (Map.Entry<Heightmap.Types, Heightmap> e : chunk.getHeightmaps()) {
+            e.getValue().update(pos.getX(), pos.getY(), pos.getZ(), newState);
+        }
+        boolean isEmpty = section.hasOnlyAir();
+        if (wasEmpty != isEmpty) {
+            LevelLightEngine lightEngine = level.getChunkSource().getLightEngine();
+            lightEngine.updateSectionStatus(SectionPos.of(pos), isEmpty);
+            level.getChunkSource().onSectionEmptinessChanged(
+                    pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4, isEmpty);
+        }
+        if (old != null && LightEngine.hasDifferentLightProperties(old, newState)) {
+            level.getChunkSource().getLightEngine().checkBlock(pos);
+        }
+        if (newState.hasBlockEntity()) {
+            BlockEntity existing = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
+            if (existing == null || !existing.isValidBlockState(newState)) {
+                // hasBlockEntity() 蕴含 block 是 EntityBlock（与 vanilla 同款 cast）
+                BlockEntity created = ((net.minecraft.world.level.block.EntityBlock) newState.getBlock())
+                        .newBlockEntity(pos, newState);
+                if (created != null) {
+                    chunk.setBlockEntity(created);
+                }
+            }
+        } else if (chunk.getBlockEntity(pos) != null) {
+            chunk.removeBlockEntity(pos);
+        }
     }
 
     private void clearContainer(ServerLevel level, BlockPos pos) {

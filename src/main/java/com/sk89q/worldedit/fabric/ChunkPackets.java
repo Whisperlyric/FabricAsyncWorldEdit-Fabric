@@ -48,6 +48,11 @@ public final class ChunkPackets {
      * One packet per touched chunk instead of one per quart.
      */
     private static final Set<LevelChunk> PENDING_BIOMES = ConcurrentHashMap.newKeySet();
+    /**
+     * 直接区块写入（async 快路径）后，延后到 tick 尾再整块重发：END_SERVER_TICK
+     * 在光照队列处理之后，重发包里的光照数据才是编辑后的结果。
+     */
+    private static final Set<LevelChunk> PENDING_CHUNK_RESEND = ConcurrentHashMap.newKeySet();
 
     private ChunkPackets() {
     }
@@ -60,6 +65,13 @@ public final class ChunkPackets {
         var packet = new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null);
         for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false)) {
             player.connection.send(packet);
+        }
+    }
+
+    /** Queue a full-chunk re-send for the end of the current server tick. */
+    public static void queueChunkResend(LevelChunk chunk) {
+        if (chunk.getLevel() instanceof ServerLevel) {
+            PENDING_CHUNK_RESEND.add(chunk);
         }
     }
 
@@ -83,6 +95,12 @@ public final class ChunkPackets {
 
     /** Called once per server tick. */
     public static void flushBiomeResends() {
+        Set<LevelChunk> resends = new HashSet<>(PENDING_CHUNK_RESEND);
+        PENDING_CHUNK_RESEND.removeAll(resends);
+        for (LevelChunk chunk : resends) {
+            resend(chunk);
+        }
+
         if (PENDING_BIOMES.isEmpty()) {
             return;
         }
