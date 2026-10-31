@@ -84,7 +84,12 @@ public final class FabricChunkGet extends CharGetBlocks {
     private Map<UUID, FaweCompoundTag> snapshotEntities;
     private boolean createCopy;
 
-    private record PendingBlock(BlockPos pos, BlockState state) {}
+    /**
+     * nmsState 在收集段（FJ 并行线程）预转换，主线程应用循环零 transmog；
+     * tile 标记免去主线程逐块查 tilePositions 集合。
+     */
+    private record PendingBlock(BlockPos pos, BlockState state,
+            net.minecraft.world.level.block.state.BlockState nmsState, boolean tile) {}
     private record PendingTile(BlockPos pos, FaweCompoundTag tag) {}
     private record PendingBiome(int x, int y, int z, BiomeType biome) {}
 
@@ -271,6 +276,21 @@ public final class FabricChunkGet extends CharGetBlocks {
         int minSection = set.getMinSectionPosition();
         int maxSection = set.getMaxSectionPosition();
 
+        // IChunkSet is pooled and reset as soon as call() returns. Everything the
+        // server task needs must be copied out while we are still on the queue thread.
+        List<PendingTile> pendingTiles = new ArrayList<>();
+        for (Map.Entry<BlockVector3, FaweCompoundTag> entry : set.tiles().entrySet()) {
+            BlockVector3 pos = entry.getKey();
+            pendingTiles.add(new PendingTile(
+                    new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z()),
+                    entry.getValue()));
+        }
+        // tile 位置先于方块收集确定（收集段在 FJ 并行线程上，把 transmog 与
+        // tile 标记一并做掉，主线程应用循环只做纯写入）。
+        Set<BlockPos> tilePositions = new HashSet<>();
+        for (PendingTile tile : pendingTiles) {
+            tilePositions.add(tile.pos());
+        }
         List<PendingBlock> pending = new ArrayList<>();
         for (int section = minSection; section <= maxSection; section++) {
             if (!set.hasSection(section)) {
@@ -290,21 +310,15 @@ public final class FabricChunkGet extends CharGetBlocks {
                                 || state.getOrdinal() == BlockTypesCache.ReservedIDs.__RESERVED__) {
                             continue;
                         }
-                        pending.add(new PendingBlock(new BlockPos(baseX() + x, worldY, baseZ() + z), state));
+                        BlockPos pos = new BlockPos(baseX() + x, worldY, baseZ() + z);
+                        // transmog 到 NMS 状态在收集段完成（并行线程），主线程零转换
+                        pending.add(new PendingBlock(pos, state,
+                                FabricAdapter.adapt(state), tilePositions.contains(pos)));
                     }
                 }
             }
         }
 
-        // IChunkSet is pooled and reset as soon as call() returns. Everything the
-        // server task needs must be copied out while we are still on the queue thread.
-        List<PendingTile> pendingTiles = new ArrayList<>();
-        for (Map.Entry<BlockVector3, FaweCompoundTag> entry : set.tiles().entrySet()) {
-            BlockVector3 pos = entry.getKey();
-            pendingTiles.add(new PendingTile(
-                    new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z()),
-                    entry.getValue()));
-        }
         List<PendingBiome> pendingBiomes = new ArrayList<>();
         BiomeType[][] biomes = set.getBiomes();
         if (biomes != null) {
@@ -344,11 +358,6 @@ public final class FabricChunkGet extends CharGetBlocks {
         List<FaweCompoundTag> pendingEntities = new ArrayList<>(set.entities());
         Set<UUID> entityRemoves = new HashSet<>(set.getEntityRemoves());
 
-        Set<BlockPos> tilePositions = new HashSet<>();
-        for (PendingTile tile : pendingTiles) {
-            tilePositions.add(tile.pos());
-        }
-
         if (!pending.isEmpty()
                 || !pendingTiles.isEmpty()
                 || !pendingBiomes.isEmpty()
@@ -386,19 +395,16 @@ public final class FabricChunkGet extends CharGetBlocks {
                         // 一个整块包（tick 尾 flush）。
                         LevelChunkSection section = null;
                         int sectionIndex = Integer.MIN_VALUE;
+                        // 高度图实例随 chunk 恒定，循环外解析一次（免每块迭代分配）
+                        List<Heightmap> heightmaps = List.copyOf(chunk.getHeightmaps())
+                                .stream().map(Map.Entry::getValue).toList();
                         for (PendingBlock p : applyBlocks) {
-                            // Clearing a tile container before placing its replacement can
-                            // wipe the shared inventory of a double chest. The NBT applied
-                            // below is authoritative for tile blocks.
-                            if (!tilePositions.contains(p.pos())) {
-                                clearContainer(level, p.pos());
-                            }
                             int idx = chunk.getSectionIndex(p.pos().getY());
                             if (idx != sectionIndex) {
                                 section = chunk.getSection(idx);
                                 sectionIndex = idx;
                             }
-                            applyBlockDirect(level, chunk, section, p);
+                            applyBlockDirect(level, chunk, section, heightmaps, p);
                         }
                         chunk.markUnsaved();
                     } else {
@@ -467,16 +473,17 @@ public final class FabricChunkGet extends CharGetBlocks {
      * 不在此处逐块发包。
      */
     private static void applyBlockDirect(ServerLevel level, LevelChunk chunk,
-            LevelChunkSection section, PendingBlock p) {
+            LevelChunkSection section, List<Heightmap> heightmaps, PendingBlock p) {
         BlockPos pos = p.pos();
-        // WE 与 vanilla 的 BlockState 同名，文件内 import 的是 WE 的，vanilla 用全限定
-        net.minecraft.world.level.block.state.BlockState newState = FabricAdapter.adapt(p.state());
+        // nmsState 已在收集段（FJ 并行线程）转换，主线程零 transmog；
+        // old 由 setBlockState 返回，驱动后续差异操作。
+        net.minecraft.world.level.block.state.BlockState newState = p.nmsState();
         boolean wasEmpty = section.hasOnlyAir();
         net.minecraft.world.level.block.state.BlockState old = section.setBlockState(
                 pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, newState);
-        for (Map.Entry<Heightmap.Types, Heightmap> e : chunk.getHeightmaps()) {
+        for (Heightmap heightmap : heightmaps) {
             // 26.1.2 Heightmap.update 收区块本地 x/z（vanilla 传 getX()&15）+ 世界 y
-            e.getValue().update(pos.getX() & 15, pos.getY(), pos.getZ() & 15, newState);
+            heightmap.update(pos.getX() & 15, pos.getY(), pos.getZ() & 15, newState);
         }
         boolean isEmpty = section.hasOnlyAir();
         if (wasEmpty != isEmpty) {
@@ -498,16 +505,25 @@ public final class FabricChunkGet extends CharGetBlocks {
                     chunk.setBlockEntity(created);
                 }
             }
-        } else if (chunk.getBlockEntity(pos) != null) {
+        } else if (old != null && old.hasBlockEntity()) {
+            // 非 tile 目标位：旧方块带 BE（如箱子被替换为石头）→ 先清共享库存再移除。
+            // tile 位不做此步：随后 applyTiles 写入的 NBT 即权威内容。
+            if (!p.tile()) {
+                clearContainerStatic(level, pos);
+            }
             chunk.removeBlockEntity(pos);
         }
     }
 
-    private void clearContainer(ServerLevel level, BlockPos pos) {
+    private static void clearContainerStatic(ServerLevel level, BlockPos pos) {
         BlockEntity blockEntity = level.getBlockEntity(pos);
         if (blockEntity instanceof net.minecraft.world.Clearable clearable) {
             clearable.clearContent();
         }
+    }
+
+    private void clearContainer(ServerLevel level, BlockPos pos) {
+        clearContainerStatic(level, pos);
     }
 
     private void applyTiles(ServerLevel level, List<PendingTile> tiles) {
