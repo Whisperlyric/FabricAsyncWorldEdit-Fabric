@@ -31,6 +31,7 @@ import com.sk89q.worldedit.event.platform.PlatformReadyEvent;
 import com.sk89q.worldedit.event.platform.PlatformUnreadyEvent;
 import com.sk89q.worldedit.event.platform.PlatformsRegisteredEvent;
 import com.sk89q.worldedit.event.platform.SessionIdleEvent;
+import com.sk89q.worldedit.fabric.net.SelViewPayload;
 import com.sk89q.worldedit.fabric.net.handler.WECUIPacketHandler;
 import com.sk89q.worldedit.extension.platform.Capability;
 import com.sk89q.worldedit.extension.platform.Platform;
@@ -56,6 +57,7 @@ import com.sk89q.worldedit.world.item.ItemCategory;
 import com.sk89q.worldedit.world.item.ItemType;
 import com.sk89q.worldedit.world.weather.WeatherTypes;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -157,6 +159,7 @@ public class FabricWorldEdit implements ModInitializer {
     @Override
     public void onInitialize() {
         WECUIPacketHandler.init();
+        PayloadTypeRegistry.clientboundPlay().register(SelViewPayload.TYPE, SelViewPayload.CODEC);
 
         this.container = FabricLoader.getInstance().getModContainer(MOD_ID).orElseThrow(
             () -> new IllegalStateException("FAWE Fabric mod missing in Fabric")
@@ -262,6 +265,30 @@ public class FabricWorldEdit implements ModInitializer {
                 boolean async = EditModeRegistry.isAsync(uuid);
                 ctx.getSource().sendSuccess(
                     () -> net.minecraft.network.chat.Component.literal("FAWE edit mode: " + (async ? "async" : "sync")), false);
+                return 1;
+            })));
+
+        // 选区显示模式：cui（默认）/ hide（隐藏）/ litematica（自绘包围盒）
+        dispatcher.register(Commands.literal("faweselmode")
+            .then(Commands.literal("cui").executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                SelViewRegistry.setMode(player, SelViewRegistry.Mode.CUI);
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE 选区显示: CUI (WorldEditCUI)"), false);
+                return 1;
+            }))
+            .then(Commands.literal("hide").executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                SelViewRegistry.setMode(player, SelViewRegistry.Mode.OFF);
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE 选区显示: 隐藏"), false);
+                return 1;
+            }))
+            .then(Commands.literal("litematica").executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                SelViewRegistry.setMode(player, SelViewRegistry.Mode.LITEMATICA);
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE 选区显示: litematica 风格（自绘包围盒）"), false);
                 return 1;
             })));
 

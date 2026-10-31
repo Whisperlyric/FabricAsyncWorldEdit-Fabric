@@ -23,6 +23,7 @@ import com.sk89q.worldedit.LocalSession;
 import com.sk89q.worldedit.fabric.FabricAdapter;
 import com.sk89q.worldedit.fabric.FabricPlayer;
 import com.sk89q.worldedit.fabric.FabricWorldEdit;
+import com.sk89q.worldedit.fabric.SelViewRegistry;
 import com.sk89q.worldedit.internal.cui.CUIEvent;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -83,7 +84,10 @@ public final class WECUIPacketHandler {
         // 会话只解析 "v" 前缀（置位 + 重发选区），"init" 会被静默忽略。
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.player;
-            reinitialize(player);
+            // 模式为会话级（重连恢复默认 CUI），按当前模式分派
+            if (SelViewRegistry.mode(player.getUUID()) == SelViewRegistry.Mode.CUI) {
+                reinitialize(player);
+            }
         });
     }
 
@@ -103,6 +107,15 @@ public final class WECUIPacketHandler {
     /** Sends a CUI event to the player; no-op when the protocol mod is absent. */
     public static void dispatch(ServerPlayer player, CUIEvent event) {
         if (!AVAILABLE) {
+            return;
+        }
+        // 非 CUI 模式：停发 CUI 包；litematica 模式改推选区包围盒（自绘用）
+        var mode = SelViewRegistry.mode(player.getUUID());
+        if (mode == SelViewRegistry.Mode.LITEMATICA) {
+            SelViewRegistry.sendSnapshot(player);
+            return;
+        }
+        if (mode == SelViewRegistry.Mode.OFF) {
             return;
         }
         ServerPlayNetworking.send(player, new CUIPacket(event.getTypeId(), event.getParameters()));
