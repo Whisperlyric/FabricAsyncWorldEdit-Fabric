@@ -268,7 +268,7 @@ public class FabricWorldEdit implements ModInitializer {
                 return 1;
             })));
 
-        // 选区显示模式：cui（默认）/ hide（隐藏）/ litematica（自绘包围盒）
+        // 选区显示模式：cui（默认）/ hide（隐藏）
         dispatcher.register(Commands.literal("faweselmode")
             .then(Commands.literal("cui").executes(ctx -> {
                 ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -282,13 +282,6 @@ public class FabricWorldEdit implements ModInitializer {
                 SelViewRegistry.setMode(player, SelViewRegistry.Mode.OFF);
                 ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
                     "FAWE 选区显示: 隐藏"), false);
-                return 1;
-            }))
-            .then(Commands.literal("litematica").executes(ctx -> {
-                ServerPlayer player = ctx.getSource().getPlayerOrException();
-                SelViewRegistry.setMode(player, SelViewRegistry.Mode.LITEMATICA);
-                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
-                    "FAWE 选区显示: litematica 风格（自绘包围盒）"), false);
                 return 1;
             })));
 

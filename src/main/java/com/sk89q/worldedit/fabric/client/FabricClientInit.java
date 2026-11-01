@@ -21,11 +21,11 @@ package com.sk89q.worldedit.fabric.client;
 
 import net.fabricmc.api.ClientModInitializer;
 
-/** fawe-fabric 客户端入口：选区自绘渲染器（/faweselmode litematica）。 */
+/** fawe-fabric 客户端入口：隐藏模式的 CUI 状态清空同步。 */
 public class FabricClientInit implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        SelectionRenderer.init();
+        CuiHideSync.init();
     }
 }

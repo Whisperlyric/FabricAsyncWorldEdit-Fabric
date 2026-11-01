@@ -109,13 +109,8 @@ public final class WECUIPacketHandler {
         if (!AVAILABLE) {
             return;
         }
-        // 非 CUI 模式：停发 CUI 包；litematica 模式改推选区包围盒（自绘用）
-        var mode = SelViewRegistry.mode(player.getUUID());
-        if (mode == SelViewRegistry.Mode.LITEMATICA) {
-            SelViewRegistry.sendSnapshot(player);
-            return;
-        }
-        if (mode == SelViewRegistry.Mode.OFF) {
+        // 隐藏模式：停发 CUI 包
+        if (SelViewRegistry.mode(player.getUUID()) == SelViewRegistry.Mode.OFF) {
             return;
         }
         ServerPlayNetworking.send(player, new CUIPacket(event.getTypeId(), event.getParameters()));

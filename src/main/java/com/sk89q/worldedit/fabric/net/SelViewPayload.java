@@ -25,18 +25,14 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
 /**
- * 选区显示模式同步（S2C）：服务端选区视图状态变化时推给客户端。
+ * 选区显示模式同步（S2C）：服务端模式变化时推给客户端。
  *
- * @param mode      0=隐藏 1=CUI 2=litematica 风格自绘
- * @param hasRegion false 时客户端应清空自绘选框并清空 CUI 状态
+ * @param mode 0=隐藏（客户端清空 CUI 状态）1=CUI（恢复默认显示）
  */
-public record SelViewPayload(int mode, boolean hasRegion,
-        int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
-        implements CustomPacketPayload {
+public record SelViewPayload(int mode) implements CustomPacketPayload {
 
     public static final int MODE_OFF = 0;
     public static final int MODE_CUI = 1;
-    public static final int MODE_LITEMATICA = 2;
 
     public static final Type<SelViewPayload> TYPE = new Type<>(
             Identifier.fromNamespaceAndPath("fawe", "sel_view"));
@@ -45,19 +41,11 @@ public record SelViewPayload(int mode, boolean hasRegion,
             StreamCodec.ofMember(SelViewPayload::write, SelViewPayload::new);
 
     private SelViewPayload(RegistryFriendlyByteBuf buf) {
-        this(buf.readByte(), buf.readBoolean(), buf.readInt(), buf.readInt(), buf.readInt(),
-                buf.readInt(), buf.readInt(), buf.readInt());
+        this(buf.readByte());
     }
 
     private void write(RegistryFriendlyByteBuf buf) {
         buf.writeByte(mode);
-        buf.writeBoolean(hasRegion);
-        buf.writeInt(minX);
-        buf.writeInt(minY);
-        buf.writeInt(minZ);
-        buf.writeInt(maxX);
-        buf.writeInt(maxY);
-        buf.writeInt(maxZ);
     }
 
     @Override
