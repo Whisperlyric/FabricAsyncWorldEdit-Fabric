@@ -198,7 +198,7 @@ public final class FabricAdapter {
         BlockState worldEdit = FabricTransmogrifier.transmogToWorldEdit(blockEntity.getBlockState());
         // Save this outside the reference to ensure it doesn't mutate
         var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, registries);
-        blockEntity.saveWithoutMetadata(tagValueOutput);
+        blockEntity.saveWithId(tagValueOutput);
         net.minecraft.nbt.CompoundTag savedNative = tagValueOutput.buildResult();
         // eager 求值：原 LazyReference 延迟到 queue 线程求值，部分 tile（铜箱/告示牌）
         // 在该时点返回 null 导致 setTile 被跳过。立即转换，异常当场暴露。
