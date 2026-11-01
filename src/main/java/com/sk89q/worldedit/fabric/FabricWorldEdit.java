@@ -268,33 +268,31 @@ public class FabricWorldEdit implements ModInitializer {
                 return 1;
             })));
 
-        // 选区显示模式：cui（默认）/ hide（隐藏）
-        dispatcher.register(Commands.literal("faweselmode")
-            .then(Commands.literal("cui").executes(ctx -> {
-                ServerPlayer player = ctx.getSource().getPlayerOrException();
-                SelViewRegistry.setMode(player, SelViewRegistry.Mode.CUI);
-                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
-                    "FAWE 选区显示: CUI (WorldEditCUI)"), false);
-                return 1;
-            }))
-            .then(Commands.literal("hide").executes(ctx -> {
-                ServerPlayer player = ctx.getSource().getPlayerOrException();
-                SelViewRegistry.setMode(player, SelViewRegistry.Mode.OFF);
-                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
-                    "FAWE 选区显示: 隐藏"), false);
-                return 1;
-            })));
-
-        // CUI 渲染状态丢失后的自救：重新握手并重发当前选区。
+        // CUI 显示控制：/fawecui 恢复显示并重发选区；off 隐藏；on 显式恢复。
+        // 隐藏 = 服务端停发 CUI 包 + 客户端清空 CUI 状态（CuiHideSync）。
         dispatcher.register(Commands.literal("fawecui")
             .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             .executes(ctx -> {
                 ServerPlayer player = ctx.getSource().getPlayerOrException();
-                WECUIPacketHandler.reinitialize(player);
-                ctx.getSource().sendSuccess(
-                    () -> net.minecraft.network.chat.Component.literal("FAWE CUI: handshake re-sent, selection re-dispatched"), false);
+                SelViewRegistry.setMode(player, SelViewRegistry.Mode.CUI);
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE CUI: 已恢复显示并重发选区"), false);
                 return 1;
-            }));
+            })
+            .then(Commands.literal("off").executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                SelViewRegistry.setMode(player, SelViewRegistry.Mode.OFF);
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE CUI: 已隐藏（/fawecui 恢复）"), false);
+                return 1;
+            }))
+            .then(Commands.literal("on").executes(ctx -> {
+                ServerPlayer player = ctx.getSource().getPlayerOrException();
+                SelViewRegistry.setMode(player, SelViewRegistry.Mode.CUI);
+                ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "FAWE CUI: 已恢复显示并重发选区"), false);
+                return 1;
+            })));
 
         registerHistoryDataCommand(dispatcher);
     }
