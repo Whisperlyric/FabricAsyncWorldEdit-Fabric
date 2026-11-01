@@ -19,6 +19,7 @@
 
 package com.sk89q.worldedit.fabric;
 
+import com.fastasyncworldedit.core.extent.processor.PlacementStateProcessor;
 import com.fastasyncworldedit.core.extent.processor.lighting.NMSRelighter;
 import com.fastasyncworldedit.core.extent.processor.lighting.RelighterFactory;
 import com.google.common.collect.Iterables;
@@ -32,6 +33,9 @@ import com.sk89q.worldedit.extension.platform.Preference;
 import com.sk89q.worldedit.extension.platform.Watchdog;
 import com.sk89q.worldedit.fabric.internal.ExtendedChunk;
 import com.sk89q.worldedit.util.SideEffect;
+import com.sk89q.worldedit.extent.Extent;
+import com.sk89q.worldedit.function.mask.BlockTypeMask;
+import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldedit.util.lifecycle.Lifecycled;
 import com.sk89q.worldedit.world.DataFixer;
 import com.sk89q.worldedit.world.World;
@@ -237,6 +241,11 @@ class FabricPlatform extends AbstractPlatform implements MultiUserPlatform {
     @Override
     public RelighterFactory getRelighterFactory() {
         return (relightMode, world, queue) -> new NMSRelighter(queue, relightMode);
+    }
+
+    @Override
+    public PlacementStateProcessor getPlatformPlacementProcessor(Extent extent, BlockTypeMask mask, Region region) {
+        return new FabricPlacementStateProcessor(extent, mask, region);
     }
 
     @Override
