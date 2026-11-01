@@ -83,6 +83,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
@@ -189,6 +190,8 @@ public class FabricWorldEdit implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(this::onStartServer);
         ServerLifecycleEvents.SERVER_STOPPING.register(this::onStopServer);
         ServerPlayConnectionEvents.DISCONNECT.register(this::onPlayerDisconnect);
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                this.onPlayerJoin(handler.player, server));
         AttackBlockCallback.EVENT.register(this::onLeftClickBlock);
         UseBlockCallback.EVENT.register(this::onRightClickBlock);
         UseItemCallback.EVENT.register(this::onRightClickItem);
@@ -558,6 +561,18 @@ public class FabricWorldEdit implements ModInitializer {
         debouncer.setLastInteraction(player, result);
 
         return result ? InteractionResult.SUCCESS : InteractionResult.PASS;
+    }
+
+    /**
+     * 磁盘历史恢复（FAWE 公开钩子 {@link LocalSession#loadSessionHistoryFromDisk}）：
+     * 把 {@code history/<世界>/<uuid>/} 下既有的编辑装回会话，使 //undo 跨重启可用。
+     * 同一世界重复调用幂等（LocalSession 内部按 currentWorld 判定跳过）。
+     */
+    private void onPlayerJoin(ServerPlayer player, MinecraftServer server) {
+        if (player.level() instanceof ServerLevel serverLevel) {
+            LocalSession session = getSession(player);
+            session.loadSessionHistoryFromDisk(player.getUUID(), getWorld(serverLevel));
+        }
     }
 
     private void onPlayerDisconnect(ServerGamePacketListenerImpl handler, MinecraftServer server) {
