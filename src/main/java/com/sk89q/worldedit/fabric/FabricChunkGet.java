@@ -494,6 +494,8 @@ public final class FabricChunkGet extends CharGetBlocks {
         }
         if (old != null && LightEngine.hasDifferentLightProperties(old, newState)) {
             level.getChunkSource().getLightEngine().checkBlock(pos);
+            // 与参考适配器一致：光照变更时标记 chunk 光照待重算（保存正确性）
+            chunk.setLightCorrect(true);
         }
         if (newState.hasBlockEntity()) {
             BlockEntity existing = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
