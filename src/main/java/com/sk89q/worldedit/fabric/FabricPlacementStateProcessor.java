@@ -22,93 +22,100 @@ package com.sk89q.worldedit.fabric;
 import com.fastasyncworldedit.core.extent.processor.PlacementStateProcessor;
 import com.sk89q.worldedit.extent.Extent;
 import com.sk89q.worldedit.function.mask.BlockTypeMask;
+import com.sk89q.worldedit.internal.util.LogManagerCompat;
 import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldedit.math.Vector3;
 import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldedit.util.Direction;
-import com.sk89q.worldedit.world.World;
+import com.sk89q.worldedit.world.block.BlockState;
 import com.sk89q.worldedit.world.block.BlockTypesCache;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * {@code //fixblocks} 的方块状态修正处理器（Fabric 版）：对选区内每个方块，
- * 按"该方块刚被玩家放置"的语义重算其放置形态（楼梯朝向/下半上半、栅栏墙
- * 连接、柱向等），使编辑后自动获得正确的连接状态。
+ * 按"该方块刚被放置"的语义重算其放置形态（楼梯朝向/上下半、栅栏墙连接等）。
+ * 点击点/点击面由 FAWE core 按现有状态推导，经
+ * {@link FabricMutableBlockPlaceContext} 交给原版 getStateForPlacement，
+ * 邻居读取走 {@link FabricLevelProxy}。
  *
- * <p>移植自官方 worldedit-fabric/Bukkit 的 PaperweightPlacementStateProcessor。
+ * <p>移植自上游 PaperweightPlacementStateProcessor。
  */
 public class FabricPlacementStateProcessor extends PlacementStateProcessor {
 
-    private final ServerLevel serverLevel;
+    /** 每种方块只告警一次，避免大选区刷屏。 */
+    private static final Set<String> WARNED_BLOCKS = ConcurrentHashMap.newKeySet();
 
-    public FabricPlacementStateProcessor(Extent extent, BlockTypeMask mask, Region region) {
+    private final FabricMutableBlockPlaceContext mutableBlockPlaceContext;
+    private final FabricLevelProxy proxyLevel;
+
+    public FabricPlacementStateProcessor(Extent extent, BlockTypeMask mask, Region region,
+            ServerLevel serverLevel) {
         super(extent, mask, region);
-        this.serverLevel = resolveServerLevel(extent);
+        this.proxyLevel = FabricLevelProxy.getInstance(serverLevel, this);
+        this.mutableBlockPlaceContext = new FabricMutableBlockPlaceContext(proxyLevel);
     }
 
+    /** fork 用：与父处理器共享二次 pass 表/线程实例/完成标记，flush 才能看到各线程的登记。 */
     private FabricPlacementStateProcessor(Extent extent, BlockTypeMask mask,
-            Map<SecondPass, Character> postCompleteSecondPasses,
+            Map<SecondPass, Character> crossChunkSecondPasses, ServerLevel serverLevel,
             ThreadLocal<PlacementStateProcessor> threadProcessors, Region region,
             AtomicBoolean finished) {
-        super(extent, mask, postCompleteSecondPasses, threadProcessors, region, finished);
-        this.serverLevel = resolveServerLevel(extent);
-    }
-
-    private static ServerLevel resolveServerLevel(Extent extent) {
-        World world = getWorldFromExtent(extent);
-        if (world instanceof FabricWorld fabricWorld
-                && fabricWorld.getWorld() instanceof ServerLevel serverLevel) {
-            return serverLevel;
-        }
-        throw new UnsupportedOperationException(
-                "Server world is required for PlacementStateProcessor but none found in given extent.");
+        super(extent, mask, crossChunkSecondPasses, threadProcessors, region, finished);
+        this.proxyLevel = FabricLevelProxy.getInstance(serverLevel, this);
+        this.mutableBlockPlaceContext = new FabricMutableBlockPlaceContext(proxyLevel);
     }
 
     @Override
-    protected char getStateAtFor(int x, int y, int z,
-            com.sk89q.worldedit.world.block.BlockState state,
-            Vector3 clickPos, Direction clickedFaceDirection,
-            BlockVector3 clickedBlock) {
-        var nmsBlock = FabricAdapter.adapt(state.getBlockType());
-
-        var side = net.minecraft.core.Direction.valueOf(clickedFaceDirection.toString());
-        var hit = new BlockHitResult(
-                new Vec3(clickedBlock.x() + 0.5, clickedBlock.y() + 0.5, clickedBlock.z() + 0.5),
-                side, new BlockPos(clickedBlock.x(), clickedBlock.y(), clickedBlock.z()), false);
-
-        List<ServerPlayer> players = serverLevel.players();
-        ServerPlayer player = players.isEmpty() ? null : players.get(0);
-        if (player == null) {
-            return BlockTypesCache.ReservedIDs.AIR;
+    protected char getStateAtFor(int x, int y, int z, BlockState state,
+            Vector3 clickPos, Direction clickedFaceDirection, BlockVector3 clickedBlock) {
+        Block block = FabricAdapter.adapt(state.getBlockType());
+        Vec3 pos = new Vec3(clickPos.x(), clickPos.y(), clickPos.z());
+        net.minecraft.core.Direction side = net.minecraft.core.Direction.valueOf(clickedFaceDirection.toString());
+        BlockPos blockPos = new BlockPos(clickedBlock.x(), clickedBlock.y(), clickedBlock.z());
+        net.minecraft.world.level.block.state.BlockState newState;
+        try {
+            newState = block.getStateForPlacement(mutableBlockPlaceContext.withSetting(
+                    new BlockHitResult(pos, side, blockPos, false),
+                    side.getOpposite()
+            ));
+        } catch (RuntimeException e) {
+            // 个别（模组）方块的放置逻辑会访问代理 Level 未初始化的字段：保持原状，不中断整个编辑
+            if (WARNED_BLOCKS.add(state.getBlockType().id())) {
+                LogManagerCompat.getLogger().warn(
+                        "//fixblocks: {} 放置形态计算失败，保持原状", state.getBlockType().id(), e);
+            }
+            return state.getOrdinalChar();
         }
-
-        var ctx = new BlockPlaceContext(player, InteractionHand.MAIN_HAND,
-                ItemStack.EMPTY, hit);
-        var newState = nmsBlock.getStateForPlacement(ctx);
-
-        return newState == null
-                ? BlockTypesCache.ReservedIDs.AIR
-                : FabricAdapter.adapt(newState).getOrdinalChar();
-    }
-
-    @Override
-    public FabricPlacementStateProcessor fork() {
-        return new FabricPlacementStateProcessor(extent, mask, region);
+        return newState == null ? BlockTypesCache.ReservedIDs.AIR : FabricAdapter.adapt(newState).getOrdinalChar();
     }
 
     @Override
     public Extent construct(Extent child) {
-        return child == extent ? this : new FabricPlacementStateProcessor(child, mask, region);
+        if (child == getExtent()) {
+            return this;
+        }
+        return new FabricPlacementStateProcessor(child, mask, region, proxyLevel.serverLevel);
+    }
+
+    @Override
+    public PlacementStateProcessor fork() {
+        return new FabricPlacementStateProcessor(
+                extent,
+                mask,
+                postCompleteSecondPasses,
+                proxyLevel.serverLevel,
+                threadProcessors,
+                region,
+                finished
+        );
     }
 }

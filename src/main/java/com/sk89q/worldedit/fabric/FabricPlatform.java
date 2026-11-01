@@ -22,6 +22,7 @@ package com.sk89q.worldedit.fabric;
 import com.fastasyncworldedit.core.extent.processor.PlacementStateProcessor;
 import com.fastasyncworldedit.core.extent.processor.lighting.NMSRelighter;
 import com.fastasyncworldedit.core.extent.processor.lighting.RelighterFactory;
+import com.fastasyncworldedit.core.wrappers.WorldWrapper;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 import com.sk89q.worldedit.entity.Player;
@@ -245,7 +246,15 @@ class FabricPlatform extends AbstractPlatform implements MultiUserPlatform {
 
     @Override
     public PlacementStateProcessor getPlatformPlacementProcessor(Extent extent, BlockTypeMask mask, Region region) {
-        return new FabricPlacementStateProcessor(extent, mask, region);
+        // FAWE 会把世界包成 WorldWrapper（可多层），需先拆到 FabricWorld
+        World world = WorldWrapper.unwrap(region.getWorld());
+        if (world instanceof FabricWorld fabricWorld
+                && fabricWorld.getWorld() instanceof ServerLevel serverLevel) {
+            return new FabricPlacementStateProcessor(extent, mask, region, serverLevel);
+        }
+        throw new UnsupportedOperationException(
+                "ServerLevel required for PlacementStateProcessor but region world is not a ServerLevel."
+                        + " world=" + (world == null ? "null" : world.getClass().getName()));
     }
 
     @Override
