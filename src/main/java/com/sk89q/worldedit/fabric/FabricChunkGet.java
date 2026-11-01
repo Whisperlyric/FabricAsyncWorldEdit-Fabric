@@ -269,6 +269,16 @@ public final class FabricChunkGet extends CharGetBlocks {
     ) {
         java.util.UUID actor = currentActorUuid();
         boolean async = EditModeRegistry.isAsync(actor);
+        // OPAC 领地准入（#17）：玩家编辑时按区块判定领地权限，无权则取消
+        // 本次区块应用（FAWE 会以 NO_REGION 中断整个编辑并提示）。
+        if (actor != null && !com.sk89q.worldedit.fabric.internal.OpacGuard.allows(
+                (net.minecraft.server.level.ServerLevel) chunk.getLevel(),
+                actor, baseX() >> 4, baseZ() >> 4)) {
+            throw new com.fastasyncworldedit.core.internal.exception.FaweException(
+                    com.sk89q.worldedit.util.formatting.text.TranslatableComponent.of(
+                            "fawe.cancel.reason.no.region"),
+                    com.fastasyncworldedit.core.internal.exception.FaweException.Type.NO_REGION);
+        }
         // 26.x client sync only happens in ServerLevel.setBlock (block + BE data +
         // light + neighbor flags) — direct LevelChunk writes never notify clients.
         // All application therefore runs on the server thread through that entry.
