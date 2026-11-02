@@ -49,7 +49,7 @@ public abstract class MixinMinecraftServer implements Watchdog, ExtendedMinecraf
 
     @Unique
     @Override
-    public Path getStoragePath(Level world) {
+    public Path fawe_fabric$getStoragePath(Level world) {
         return storageSource.getDimensionPath(world.dimension());
     }
 

@@ -39,5 +39,5 @@ public interface ExtendedChunk {
      * @return the old block state, or {@code null} if unchanged
      */
     @Nullable
-    BlockState setBlockState(BlockPos pos, BlockState state, int flag, boolean update);
+    BlockState fawe_fabric$setBlockState(BlockPos pos, BlockState state, int flag, boolean update);
 }

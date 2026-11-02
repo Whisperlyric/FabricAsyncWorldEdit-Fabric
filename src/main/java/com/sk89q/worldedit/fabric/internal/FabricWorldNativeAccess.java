@@ -79,7 +79,7 @@ public class FabricWorldNativeAccess implements WorldNativeAccess<LevelChunk, Bl
     @Override
     public BlockState setBlockState(LevelChunk chunk, BlockPos position, BlockState state) {
         if (chunk instanceof ExtendedChunk) {
-            return ((ExtendedChunk) chunk).setBlockState(
+            return ((ExtendedChunk) chunk).fawe_fabric$setBlockState(
                 position, state, 0, sideEffectSet.shouldApply(SideEffect.UPDATE)
             );
         }

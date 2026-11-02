@@ -51,7 +51,7 @@ public abstract class MixinLevelChunkSetBlockHook extends ChunkAccess implements
     @Unique
     @Nullable
     @Override
-    public BlockState setBlockState(BlockPos pos, BlockState state, int flag, boolean update) {
+    public BlockState fawe_fabric$setBlockState(BlockPos pos, BlockState state, int flag, boolean update) {
         // save the state for the hook
         shouldUpdate = update;
         try {

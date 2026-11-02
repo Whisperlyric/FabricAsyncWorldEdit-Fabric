@@ -212,7 +212,7 @@ public class FabricWorld extends AbstractWorld {
         final Level world = getWorld();
         MinecraftServer server = world.getServer();
         checkState(server instanceof ExtendedMinecraftServer, "Need a server world");
-        return ((ExtendedMinecraftServer) server).getStoragePath(world);
+        return ((ExtendedMinecraftServer) server).fawe_fabric$getStoragePath(world);
     }
 
     @Override

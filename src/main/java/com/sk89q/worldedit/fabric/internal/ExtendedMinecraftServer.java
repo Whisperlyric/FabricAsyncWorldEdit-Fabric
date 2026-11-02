@@ -25,6 +25,6 @@ import java.nio.file.Path;
 
 public interface ExtendedMinecraftServer {
 
-    Path getStoragePath(Level world);
+    Path fawe_fabric$getStoragePath(Level world);
 
 }
