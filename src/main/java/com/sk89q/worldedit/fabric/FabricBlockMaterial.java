@@ -23,7 +23,6 @@ import com.sk89q.worldedit.world.registry.BlockMaterial;
 import com.sk89q.worldedit.world.registry.PassthroughBlockMaterial;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.PushReaction;
 
 import javax.annotation.Nullable;
 
@@ -74,7 +73,6 @@ public class FabricBlockMaterial extends PassthroughBlockMaterial {
     }
 
     @Override
-    @SuppressWarnings("deprecation")
     public boolean isMovementBlocker() {
         return false;
     }

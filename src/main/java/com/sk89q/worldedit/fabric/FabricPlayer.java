@@ -24,7 +24,6 @@ import com.sk89q.worldedit.entity.BaseEntity;
 import com.sk89q.worldedit.extension.platform.AbstractPlayerActor;
 import com.sk89q.worldedit.extent.inventory.BlockBag;
 import com.sk89q.worldedit.fabric.internal.ComponentConverter;
-import com.sk89q.worldedit.fabric.internal.NBTConverter;
 import com.sk89q.worldedit.fabric.net.handler.WECUIPacketHandler;
 import com.sk89q.worldedit.internal.cui.CUIEvent;
 import com.fastasyncworldedit.core.configuration.Caption;
@@ -39,18 +38,14 @@ import com.sk89q.worldedit.util.formatting.text.Component;
 import com.sk89q.worldedit.util.formatting.text.TranslatableComponent;
 import com.sk89q.worldedit.util.formatting.text.serializer.gson.GsonComponentSerializer;
 import com.sk89q.worldedit.world.World;
-import com.sk89q.worldedit.world.block.BaseBlock;
 import com.sk89q.worldedit.world.block.BlockStateHolder;
-import com.sk89q.worldedit.world.block.BlockTypes;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import org.enginehub.worldeditcui.protocol.CUIPacket;
 
 import java.util.Locale;
 import java.util.Set;
@@ -236,16 +231,16 @@ public class FabricPlayer extends AbstractPlayerActor {
             return;
         }
         BlockPos loc = FabricAdapter.toBlockPos(pos);
+        final ClientboundBlockUpdatePacket packetOut;
         if (block == null) {
-            final ClientboundBlockUpdatePacket packetOut = new ClientboundBlockUpdatePacket(((FabricWorld) world).getWorld(), loc);
-            player.connection.send(packetOut);
+            packetOut = new ClientboundBlockUpdatePacket(((FabricWorld) world).getWorld(), loc);
         } else {
-            final ClientboundBlockUpdatePacket packetOut = new ClientboundBlockUpdatePacket(
-                loc,
-                FabricAdapter.adapt(block.toImmutableState())
+            packetOut = new ClientboundBlockUpdatePacket(
+                    loc,
+                    FabricAdapter.adapt(block.toImmutableState())
             );
-            player.connection.send(packetOut);
         }
+        player.connection.send(packetOut);
     }
 
     @Override

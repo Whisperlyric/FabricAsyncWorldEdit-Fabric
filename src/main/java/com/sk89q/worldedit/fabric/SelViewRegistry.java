@@ -55,11 +55,7 @@ public final class SelViewRegistry {
     public static void setMode(ServerPlayer player, Mode mode) {
         MODES.put(player.getUUID(), mode);
         switch (mode) {
-            case CUI -> {
-                // 重新握手：LocalSession 会重发选区类型与各点，
-                // WorldEditCUI 客户端恢复显示当前选区
-                WECUIPacketHandler.reinitialize(player);
-            }
+            case CUI -> WECUIPacketHandler.reinitialize(player);
             case OFF -> sendClear(player);
         }
     }

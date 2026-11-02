@@ -47,17 +47,7 @@ class FabricBiomeRegistry implements BiomeRegistry {
      * Cached biome data information.
      */
     @Deprecated
-    private static class FabricBiomeData implements BiomeData {
-        private final BiomeType biome;
-
-        /**
-         * Create a new instance.
-         *
-         * @param biome the base biome
-         */
-        private FabricBiomeData(BiomeType biome) {
-            this.biome = biome;
-        }
+    private record FabricBiomeData(BiomeType biome) implements BiomeData {
 
         @SuppressWarnings("deprecation")
         @Override

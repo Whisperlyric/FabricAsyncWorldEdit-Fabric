@@ -52,7 +52,7 @@ public class MixinConfigPlugin implements IMixinConfigPlugin {
                 .map(FabricLoader.getInstance()::getModContainer)
                 .filter(Optional::isPresent)
                 .map(Optional::get)
-                .collect(Collectors.toList());
+                .toList();
             if (!conflictingContainers.isEmpty()) {
                 List<String> conflictingIds = conflictingContainers.stream()
                     .map(mc -> mc.getMetadata().getId())

@@ -36,7 +36,7 @@ public interface FabricPermissionsProvider {
 
         private final FabricPlatform platform;
 
-        public VanillaPermissionsProvider(FabricPlatform platform) {
+        VanillaPermissionsProvider(FabricPlatform platform) {
             this.platform = platform;
         }
 
@@ -105,7 +105,7 @@ public interface FabricPermissionsProvider {
 
         @Override
         public boolean hasPermission(ServerPlayer player, String permission) {
-            Object node = registeredNodes.computeIfAbsent(permission, p -> createNode(p));
+            Object node = registeredNodes.computeIfAbsent(permission, FabricApiPermissionsProvider::createNode);
             if (node == null) {
                 return fallback.hasPermission(player, permission);
             }
@@ -119,7 +119,7 @@ public interface FabricPermissionsProvider {
 
         @Override
         public void registerPermission(String permission) {
-            registeredNodes.computeIfAbsent(permission, p -> createNode(p));
+            registeredNodes.computeIfAbsent(permission, FabricApiPermissionsProvider::createNode);
             fallback.registerPermission(permission);
         }
 

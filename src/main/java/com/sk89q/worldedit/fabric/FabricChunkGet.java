@@ -374,21 +374,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                 || !pendingEntities.isEmpty()
                 || !entityRemoves.isEmpty()) {
             ServerLevel level = (ServerLevel) chunk.getLevel();
-            // Supports (and other plain blocks) must exist before signs/hanging signs
-            // are placed; otherwise their neighbour update pops the sign off again.
-            List<PendingBlock> plainBlocks = new ArrayList<>(pending.size());
-            List<PendingBlock> tiledBlocks = new ArrayList<>();
-            for (PendingBlock block : pending) {
-                if (tilePositions.contains(block.pos())) {
-                    tiledBlocks.add(block);
-                } else {
-                    plainBlocks.add(block);
-                }
-            }
-            List<PendingBlock> apply = new ArrayList<>(plainBlocks.size() + tiledBlocks.size());
-            apply.addAll(plainBlocks);
-            apply.addAll(tiledBlocks);
-            List<PendingBlock> applyBlocks = List.copyOf(apply);
+            List<PendingBlock> applyBlocks = orderPlainBeforeTiled(pending, tilePositions);
             List<PendingTile> applyTiles = List.copyOf(pendingTiles);
             List<PendingBiome> applyBiomes = List.copyOf(pendingBiomes);
             List<FaweCompoundTag> applyEntities = List.copyOf(pendingEntities);
@@ -473,10 +459,32 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     /**
-     * 直接写 section 调色板并复刻 vanilla {@code LevelChunk.setBlockState}
-     * 中与大编辑相关的最小伴随集（按 vanilla 顺序）：4 高度图 update →
-     * section 空气态翻转通知（光照 no-skip + 客户端渲染）→ 光照属性变化
-     * checkBlock 排队 → 旧 BE 移除 / 新 BE 创建。
+     * Plain blocks first, block-entity blocks last: supports must exist before
+     * signs and hanging signs are placed, or their neighbour update pops the sign
+     * off again.
+     */
+    private static List<PendingBlock> orderPlainBeforeTiled(List<PendingBlock> pending, Set<BlockPos> tilePositions) {
+        List<PendingBlock> plainBlocks = new ArrayList<>(pending.size());
+        List<PendingBlock> tiledBlocks = new ArrayList<>();
+        for (PendingBlock block : pending) {
+            if (tilePositions.contains(block.pos())) {
+                tiledBlocks.add(block);
+            } else {
+                plainBlocks.add(block);
+            }
+        }
+        List<PendingBlock> apply = new ArrayList<>(plainBlocks.size() + tiledBlocks.size());
+        apply.addAll(plainBlocks);
+        apply.addAll(tiledBlocks);
+        return List.copyOf(apply);
+    }
+
+    /**
+     * Writes the section palette directly and replays the minimal subset of the
+     * vanilla {@code LevelChunk.setBlockState} side effects a large edit needs, in
+     * vanilla order: heightmap updates, section emptiness change (light and client
+     * render), light check on changed light properties, block entity removal and
+     * creation.
      *
      * <p>跳过 onPlace / 邻居更新 / POI / affectNeighborsAfterRemoval——
      * async 大编辑语义本就不做物理结算。客户端同步由 tick 尾的整块重发承担，
