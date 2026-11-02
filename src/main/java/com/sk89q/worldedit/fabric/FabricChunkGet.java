@@ -342,10 +342,10 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 BiomeType[] faweArr = biomes[offset];
                 int sectionY = layer << 4;
-                // FAWE's ThreadUnsafeCharBlocks.setBiome indexes quart slots as
-                //   (y & 12) << 2 | (z & 12) | ((x & 12) >> 2)
-                // (upstream bug: y uses bits 2-3, not 0-1); applying the same formula to
-                // each world quart finds its slot and recovers the right coordinates.
+                // slots are indexed as FAWE's setBiome writes them,
+                //   (y & 12) << 2 | (z & 12) | ((x & 12) >> 2), i.e. qy * 16 + qz * 4 + qx;
+                // CharSetBlocks.getBiomeType reads with a different formula, so the array
+                // is indexed directly here rather than read back through the set.
                 for (int qy = 0; qy < 4; qy++) {
                     for (int qz = 0; qz < 4; qz++) {
                         for (int qx = 0; qx < 4; qx++) {
