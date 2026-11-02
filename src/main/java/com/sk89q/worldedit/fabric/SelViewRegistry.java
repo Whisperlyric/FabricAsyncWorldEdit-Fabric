@@ -30,8 +30,9 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * 每玩家的选区显示模式：CUI（默认，包走 WorldEditCUI）/ 隐藏（服务端停发，
- * 客户端清空 CUI 状态）。会话级记忆，重连恢复默认 CUI。
+ * Per-player selection display mode: CUI (default, packets go to WorldEditCUI) or
+ * hidden (server stops sending, client clears its CUI state). Kept per session; a
+ * reconnect restores CUI.
  */
 public final class SelViewRegistry {
 
@@ -49,8 +50,8 @@ public final class SelViewRegistry {
     }
 
     /**
-     * 切换模式并立即把新状态推给客户端。切回 CUI 时重新握手 + 重发选区，
-     * 让 WorldEditCUI 恢复显示当前选区。
+     * Switches the mode and pushes it to the client at once; switching back to CUI
+     * re-handshakes and resends the selection so WorldEditCUI shows it again.
      */
     public static void setMode(ServerPlayer player, Mode mode) {
         MODES.put(player.getUUID(), mode);

@@ -24,8 +24,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 /**
- * 暴露 ServerPlayerGameMode.isDestroyingBlock，供空挥检测判断本次挥动
- * 是否伴随挖方块动作（伴随则不视为左键空气）。
+ * Exposes ServerPlayerGameMode.isDestroyingBlock, so swing detection can tell a swing
+ * that comes with block breaking, which is not a left click on air.
  */
 @Mixin(ServerPlayerGameMode.class)
 public interface AccessorServerPlayerGameMode {

@@ -45,6 +45,8 @@ class FabricBiomeRegistry implements BiomeRegistry {
 
     /**
      * Cached biome data information.
+     *
+     * @param biome the base biome
      */
     @Deprecated
     private record FabricBiomeData(BiomeType biome) implements BiomeData {

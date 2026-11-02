@@ -124,8 +124,8 @@ public class FabricTransmogrifier {
     }
 
     /**
-     * WE BlockState 为 interned 实例（BlockTypesCache），值语义缓存安全：
-     * 重复方块（大编辑常态）的 transmog 退化为一次查表。
+     * WE BlockStates are interned (BlockTypesCache), so caching by value is safe:
+     * repeated blocks, the norm in large edits, transmog with a single lookup.
      */
     private static final java.util.concurrent.ConcurrentHashMap<BlockState, net.minecraft.world.level.block.state.BlockState> TO_MINECRAFT_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();

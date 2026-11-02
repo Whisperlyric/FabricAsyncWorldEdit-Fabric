@@ -205,6 +205,8 @@ public final class FabricAdapter {
             var linTag = NBTConverter.fromNative(savedNative);
             return worldEdit.toBaseBlock(LazyReference.computed(linTag));
         } catch (Throwable t) {
+            com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().error(
+                "[FAWE-ADAPT] lin转换失败 pos={}", blockEntity.getBlockPos(), t);
             return worldEdit.toBaseBlock();
         }
     }

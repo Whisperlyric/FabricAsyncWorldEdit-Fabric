@@ -93,10 +93,11 @@ public class FabricBlockMaterial extends PassthroughBlockMaterial {
     }
 
     /**
-     * 不得回落到 bundled JSON（FAWE 内置注册表停留在 1.21.4 数据版本，
-     * 告示牌标记为 false、26.x 新方块如铜箱子缺失）——FAWE 剪贴板读回
-     * （toBaseBlock）以 hasContainer() 门控 tile/NBT 重新挂载，漏判会静默
-     * 丢失告示牌文字与箱子内容物。以原版 EntityBlock 为准。
+     * Must not fall back to the bundled JSON: FAWE's built-in registry stops at the
+     * 1.21.4 data version (signs marked false, 26.x blocks such as copper chests
+     * missing), and clipboard read-back (toBaseBlock) gates tile/NBT reattachment on
+     * hasContainer(), so a miss silently drops sign text and chest contents. Vanilla
+     * EntityBlock is the source of truth.
      */
     @Override
     public boolean hasContainer() {

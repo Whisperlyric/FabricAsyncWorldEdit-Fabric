@@ -191,9 +191,10 @@ public class FabricWorldEdit implements ModInitializer {
         LOGGER.info("WorldEdit for Fabric (version " + getInternalVersion() + ") is loaded");
 
 
-        // Sodium 0.9.x 的 NVIDIA 驱动规避（GL_DEBUG_OUTPUT_SYNCHRONOUS + 线程化优化禁用）
-        // 会把 263 mods 的启动 GL 调用全部串行化——本实例实测启动挂起数分钟。
-        // 通过反射清空其 workaround 集合（Sodium 无配置开关；该集合 entrypoint 阶段填充后不再变化）。
+        // Sodium 0.9.x's NVIDIA driver workarounds (GL_DEBUG_OUTPUT_SYNCHRONOUS, threaded
+        // optimizations off) serialize every startup GL call of a large pack and stall
+        // launch for minutes. Sodium has no switch, so clear its workaround set by
+        // reflection (filled during entrypoints and never changed afterwards).
         try {
             Class<?> workarounds = Class.forName(
                 "net.caffeinemc.mods.sodium.client.compatibility.workarounds.Workarounds");
@@ -202,19 +203,19 @@ public class FabricWorldEdit implements ModInitializer {
             @SuppressWarnings("unchecked")
             java.util.concurrent.atomic.AtomicReference<java.util.Set<?>> ref =
                 (java.util.concurrent.atomic.AtomicReference<java.util.Set<?>>) field.get(null);
-            // Sodium 的集合是 unmodifiable 包装（clear() 会抛）；改为原子替换整个引用值。
-            // 时机：本入口点运行时 Sodium 的 init 已填充完毕（23:09 会话实证：非空），
-            // 替换后不会被重新填充——GL 上下文创建（所有 entrypoint 之后）读到空集。
+            // the set is an unmodifiable wrapper (clear() throws), so swap the whole
+            // reference; Sodium's init has filled it by now and never refills it, so GL
+            // context creation (after all entrypoints) reads the empty set
             ref.set(java.util.Collections.emptySet());
             LOGGER.info("Sodium driver workarounds cleared (GL sync workaround disabled)");
         } catch (ClassNotFoundException ignored) {
-            // Sodium 未安装——无需处理
+            // Sodium absent: nothing to do
         } catch (ReflectiveOperationException | RuntimeException e) {
             LOGGER.warn("Failed to clear Sodium workarounds", e);
         }
-        // 注意：不要在此处（平台注册前）触发 Settings/TranslationManager 等需要
-        // CONFIGURATION capability 的调用——懒引用会缓存 NoCapablePlatformException，
-        // 导致整个会话翻译/配置永久失效（表现为消息回退英文）。
+        // do not touch Settings/TranslationManager etc. here, before the platform is
+        // registered: lazy references cache the NoCapablePlatformException and break
+        // translations and config for the whole session (messages fall back to English)
     }
 
     private void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext registryAccess, Commands.CommandSelection environment) {
@@ -264,8 +265,8 @@ public class FabricWorldEdit implements ModInitializer {
                 return 1;
             })));
 
-        // CUI 显示控制：/fawecui 恢复显示并重发选区；off 隐藏；on 显式恢复。
-        // 隐藏 = 服务端停发 CUI 包 + 客户端清空 CUI 状态（CuiHideSync）。
+        // CUI display control: /fawecui shows again and resends the selection, off hides,
+        // on shows explicitly. Hidden = server stops CUI packets, client clears CUI state.
         dispatcher.register(Commands.literal("fawecui")
             .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             .executes(ctx -> {
@@ -352,8 +353,8 @@ public class FabricWorldEdit implements ModInitializer {
 
     private FabricPermissionsProvider getInitialPermissionsProvider() {
         FabricPermissionsProvider vanilla = new FabricPermissionsProvider.VanillaPermissionsProvider(platform);
-        // fabric-api 内置权限模块可用时走它（LuckPerms Fabric 等权限 mod 生效），
-        // 否则保持原版 op/creative 判定。
+        // use fabric-api's permission module when present (permission mods such as
+        // LuckPerms Fabric take effect), otherwise keep the vanilla op/creative checks
         FabricPermissionsProvider viaApi = FabricPermissionsProvider.FabricApiPermissionsProvider.create(vanilla);
         return viaApi != null ? viaApi : vanilla;
     }
@@ -459,8 +460,8 @@ public class FabricWorldEdit implements ModInitializer {
             Settings settings = Settings.settings();
             Settings.LIMITS defaultLimit = settings.LIMITS.get("default");
             if (defaultLimit != null) {
-                // 2026-10-31 起放开：undo/历史链路已经 32M 方块大编辑实测稳定，
-                // 关闭 fast placement 会让大编辑只能走逐块慢路径（~55万方块/秒）。
+                // on: undo/history held up on 32M-block edits, and without fast placement
+                // large edits only get the slow per-block path (~550k blocks/s)
                 defaultLimit.FAST_PLACEMENT = true;
             }
             settings.HISTORY.USE_DATABASE = false;
@@ -557,9 +558,10 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     /**
-     * 磁盘历史恢复（FAWE 公开钩子 {@link LocalSession#loadSessionHistoryFromDisk}）：
-     * 把 {@code history/<世界>/<uuid>/} 下既有的编辑装回会话，使 //undo 跨重启可用。
-     * 同一世界重复调用幂等（LocalSession 内部按 currentWorld 判定跳过）。
+     * Restores on-disk history through FAWE's public hook
+     * {@link LocalSession#loadSessionHistoryFromDisk}: edits under
+     * {@code history/<world>/<uuid>/} are loaded back so //undo survives restarts.
+     * Idempotent per world (LocalSession skips by currentWorld).
      */
     private void onPlayerJoin(ServerPlayer player, MinecraftServer server) {
         if (player.level() instanceof ServerLevel serverLevel) {

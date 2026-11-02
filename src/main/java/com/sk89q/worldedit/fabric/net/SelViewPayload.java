@@ -25,9 +25,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
 /**
- * 选区显示模式同步（S2C）：服务端模式变化时推给客户端。
+ * Selection display mode sync (S2C), pushed when the server-side mode changes.
  *
- * @param mode 0=隐藏（客户端清空 CUI 状态）1=CUI（恢复默认显示）
+ * @param mode 0 = hidden (client clears CUI state), 1 = CUI (default display)
  */
 public record SelViewPayload(int mode) implements CustomPacketPayload {
 

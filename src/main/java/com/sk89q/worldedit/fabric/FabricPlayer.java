@@ -160,8 +160,8 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     @Override
     public void print(Component component) {
-        // FAWE start - Add FAWE prefix to all messages（与 FAWE bukkit 的 print 一致，
-        // 消息经 fawe.prefix 模板获得 [FAWE] 前缀与默认灰/红样式）
+        // FAWE start - Add FAWE prefix to all messages (as FAWE bukkit's print does: the
+        // fawe.prefix template adds the [FAWE] prefix and the default grey/red styling)
         var withPrefix = TranslatableComponent.of("prefix", component);
         var formatted = Caption.color(WorldEditText.format(withPrefix, getLocale()), getLocale());
         this.player.sendSystemMessage(ComponentConverter.Serializer.fromJson(

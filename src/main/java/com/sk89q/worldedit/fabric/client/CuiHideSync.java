@@ -24,9 +24,10 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * 隐藏模式（{@code /faweselmode hide}）的客户端配合：收到服务端模式包后，
- * 若非 CUI 模式则反射清空 WorldEditCUI 的会话状态使其停画；切回 CUI 模式
- * 时由服务端重新握手并重发选区，WorldEditCUI 自动恢复。
+ * Client side of the hide mode ({@code /faweselmode hide}): on a non-CUI mode packet,
+ * clear WorldEditCUI's session state by reflection so it stops drawing. Switching back
+ * to CUI makes the server re-handshake and resend the selection, and WorldEditCUI
+ * recovers on its own.
  */
 public final class CuiHideSync {
 
@@ -44,7 +45,7 @@ public final class CuiHideSync {
     private static void apply(SelViewPayload payload) {
         mode = payload.mode();
         if (mode != SelViewPayload.MODE_CUI) {
-            // CUI 包已被服务端停发，清掉客户端残留的旧选区数据
+            // the server stopped sending CUI packets; drop the stale selection on the client
             clearCuiState();
         } else {
             cuiCleared = false;
@@ -62,7 +63,7 @@ public final class CuiHideSync {
             Object controller = fabMod.getMethod("getController").invoke(instance);
             controller.getClass().getMethod("clear").invoke(controller);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // CUI 未安装或内部结构变化：无可清理，静默
+            // CUI absent or its internals changed: nothing to clear
         }
     }
 }

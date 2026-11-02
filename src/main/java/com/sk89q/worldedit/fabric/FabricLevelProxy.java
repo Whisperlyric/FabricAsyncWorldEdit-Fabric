@@ -38,13 +38,14 @@ import org.enginehub.linbus.tree.LinCompoundTag;
 import javax.annotation.Nullable;
 
 /**
- * {@code //fixblocks} 计算放置形态时交给方块的"世界"：方块/流体/方块实体读取
- * 全部走 {@link FabricPlacementStateProcessor#getBlockStateAt}（本次编辑的
- * 区块缓冲 + 二次 pass 结果），不触碰真实 ServerLevel——FAWE 工作线程上
- * 读真实世界会逐方块阻塞主线程，且看不到本次编辑中途的状态。
+ * The level handed to blocks while {@code //fixblocks} computes placement states:
+ * block, fluid and block entity reads all go through
+ * {@link FabricPlacementStateProcessor#getBlockStateAt} (this edit's chunk buffers and
+ * second-pass results), never the real ServerLevel - reading the live world from FAWE
+ * worker threads blocks the main thread per block and misses in-flight edits.
  *
- * <p>经 Unsafe 分配、不执行构造器：未覆写的方法访问的字段均为 null。
- * 移植自上游 PaperweightLevelProxy。
+ * <p>Allocated through Unsafe without running a constructor, so any field reached by a
+ * non-overridden method is null. Port of upstream PaperweightLevelProxy.
  */
 class FabricLevelProxy extends ServerLevel {
 

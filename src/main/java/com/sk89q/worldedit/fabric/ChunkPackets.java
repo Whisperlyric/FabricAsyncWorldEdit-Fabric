@@ -49,8 +49,8 @@ public final class ChunkPackets {
      */
     private static final Set<LevelChunk> PENDING_BIOMES = ConcurrentHashMap.newKeySet();
     /**
-     * 直接区块写入（async 快路径）后，延后到 tick 尾再整块重发：END_SERVER_TICK
-     * 在光照队列处理之后，重发包里的光照数据才是编辑后的结果。
+     * After a direct chunk write (async fast path), resend the whole chunk at tick end:
+     * END_SERVER_TICK runs after the light queue, so the packet carries the edited light.
      */
     private static final Set<LevelChunk> PENDING_CHUNK_RESEND = ConcurrentHashMap.newKeySet();
 

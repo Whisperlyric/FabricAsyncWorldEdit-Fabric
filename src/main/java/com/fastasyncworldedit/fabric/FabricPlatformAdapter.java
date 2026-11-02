@@ -27,9 +27,9 @@ public class FabricPlatformAdapter implements FAWEPlatformAdapterImpl {
 
     @Override
     public void sendChunk(IChunkGet chunk, int mask, boolean lighting) {
-        // Fabric 侧没有可构造的"假包"：直接发真实整块包（含光照）。
-        // 客户端同步主体仍是 call() 尾部的 queueChunkResend（tick 尾限流），
-        // 本方法供 FAWE core 其它调用点到达时复用同一条发送通道。
+        // Fabric has no constructible fake packet, so send the real chunk packet (with
+        // light). Client sync is still the tick-end queueChunkResend in call(); this only
+        // lets other FAWE core call sites reuse the same channel.
         if (chunk instanceof com.sk89q.worldedit.fabric.FabricChunkGet fabricChunk) {
             ChunkPackets.resend(fabricChunk.chunk());
         }

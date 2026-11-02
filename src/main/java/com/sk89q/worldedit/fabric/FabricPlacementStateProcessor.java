@@ -41,17 +41,17 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * {@code //fixblocks} 的方块状态修正处理器（Fabric 版）：对选区内每个方块，
- * 按"该方块刚被放置"的语义重算其放置形态（楼梯朝向/上下半、栅栏墙连接等）。
- * 点击点/点击面由 FAWE core 按现有状态推导，经
- * {@link FabricMutableBlockPlaceContext} 交给原版 getStateForPlacement，
- * 邻居读取走 {@link FabricLevelProxy}。
+ * {@code //fixblocks} processor for Fabric: recomputes each block's placement state
+ * (stair facing and half, fence and wall connections, ...) as if it had just been
+ * placed. FAWE core derives the click point and face from the current state; they
+ * reach vanilla getStateForPlacement through {@link FabricMutableBlockPlaceContext},
+ * with neighbour reads served by {@link FabricLevelProxy}.
  *
- * <p>移植自上游 PaperweightPlacementStateProcessor。
+ * <p>Port of upstream PaperweightPlacementStateProcessor.
  */
 public class FabricPlacementStateProcessor extends PlacementStateProcessor {
 
-    /** 每种方块只告警一次，避免大选区刷屏。 */
+    /** One warning per block type, so a large selection does not flood the log. */
     private static final Set<String> WARNED_BLOCKS = ConcurrentHashMap.newKeySet();
 
     private final FabricMutableBlockPlaceContext mutableBlockPlaceContext;
@@ -64,7 +64,10 @@ public class FabricPlacementStateProcessor extends PlacementStateProcessor {
         this.mutableBlockPlaceContext = new FabricMutableBlockPlaceContext(proxyLevel);
     }
 
-    /** fork 用：与父处理器共享二次 pass 表/线程实例/完成标记，flush 才能看到各线程的登记。 */
+    /**
+     * For {@link #fork()}: shares the second-pass map, thread instances and finished
+     * flag with the parent, so {@code flush()} sees every thread's entries.
+     */
     private FabricPlacementStateProcessor(Extent extent, BlockTypeMask mask,
             Map<SecondPass, Character> crossChunkSecondPasses, ServerLevel serverLevel,
             ThreadLocal<PlacementStateProcessor> threadProcessors, Region region,
@@ -88,7 +91,8 @@ public class FabricPlacementStateProcessor extends PlacementStateProcessor {
                     side.getOpposite()
             ));
         } catch (RuntimeException e) {
-            // 个别（模组）方块的放置逻辑会访问代理 Level 未初始化的字段：保持原状，不中断整个编辑
+            // some (modded) blocks' placement logic touches proxy fields that were never
+            // initialized; keep the block as is instead of aborting the whole edit
             if (WARNED_BLOCKS.add(state.getBlockType().id())) {
                 LogManagerCompat.getLogger().warn(
                         "//fixblocks: {} 放置形态计算失败，保持原状", state.getBlockType().id(), e);

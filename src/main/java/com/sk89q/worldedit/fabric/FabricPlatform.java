@@ -246,7 +246,7 @@ class FabricPlatform extends AbstractPlatform implements MultiUserPlatform {
 
     @Override
     public PlacementStateProcessor getPlatformPlacementProcessor(Extent extent, BlockTypeMask mask, Region region) {
-        // FAWE 会把世界包成 WorldWrapper（可多层），需先拆到 FabricWorld
+        // FAWE wraps worlds in WorldWrapper (possibly nested); unwrap to the FabricWorld
         World world = WorldWrapper.unwrap(region.getWorld());
         if (world instanceof FabricWorld fabricWorld
                 && fabricWorld.getWorld() instanceof ServerLevel serverLevel) {

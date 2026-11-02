@@ -21,7 +21,7 @@ package com.sk89q.worldedit.fabric.client;
 
 import net.fabricmc.api.ClientModInitializer;
 
-/** fawe-fabric 客户端入口：隐藏模式的 CUI 状态清空同步。 */
+/** Client entry point: keeps the hide mode in sync by clearing CUI state. */
 public class FabricClientInit implements ClientModInitializer {
 
     @Override

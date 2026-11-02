@@ -85,8 +85,9 @@ public final class FabricChunkGet extends CharGetBlocks {
     private boolean createCopy;
 
     /**
-     * nmsState 在收集段（FJ 并行线程）预转换，主线程应用循环零 transmog；
-     * tile 标记免去主线程逐块查 tilePositions 集合。
+     * {@code nmsState} is converted during collection on the FJ worker threads, so the
+     * main-thread apply loop never transmogs; {@code tile} spares it a per-block
+     * {@code tilePositions} lookup.
      */
     private record PendingBlock(BlockPos pos, BlockState state,
             net.minecraft.world.level.block.state.BlockState nmsState, boolean tile) {}
@@ -269,8 +270,8 @@ public final class FabricChunkGet extends CharGetBlocks {
     ) {
         java.util.UUID actor = currentActorUuid();
         boolean async = EditModeRegistry.isAsync(actor);
-        // OPAC 领地准入（#17）：玩家编辑时按区块判定领地权限，无权则取消
-        // 本次区块应用（FAWE 会以 NO_REGION 中断整个编辑并提示）。
+        // OPAC claims: a player may only edit chunks they have access to; FAWE aborts
+        // the whole edit with NO_REGION and tells the player.
         if (actor != null && !com.sk89q.worldedit.fabric.internal.OpacGuard.allows(
                 (net.minecraft.server.level.ServerLevel) chunk.getLevel(),
                 actor, baseX() >> 4, baseZ() >> 4)) {
@@ -295,8 +296,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                     new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z()),
                     entry.getValue()));
         }
-        // tile 位置先于方块收集确定（收集段在 FJ 并行线程上，把 transmog 与
-        // tile 标记一并做掉，主线程应用循环只做纯写入）。
+        // tile positions are known before collection, which resolves both the transmog
+        // and the tile flag off the main thread
         Set<BlockPos> tilePositions = new HashSet<>();
         for (PendingTile tile : pendingTiles) {
             tilePositions.add(tile.pos());
@@ -321,7 +322,6 @@ public final class FabricChunkGet extends CharGetBlocks {
                             continue;
                         }
                         BlockPos pos = new BlockPos(baseX() + x, worldY, baseZ() + z);
-                        // transmog 到 NMS 状态在收集段完成（并行线程），主线程零转换
                         pending.add(new PendingBlock(pos, state,
                                 FabricAdapter.adapt(state), tilePositions.contains(pos)));
                     }
@@ -342,10 +342,10 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 BiomeType[] faweArr = biomes[offset];
                 int sectionY = layer << 4;
-                // FAWE 的 ThreadUnsafeCharBlocks.setBiome 以
+                // FAWE's ThreadUnsafeCharBlocks.setBiome indexes quart slots as
                 //   (y & 12) << 2 | (z & 12) | ((x & 12) >> 2)
-                // 为 quart 槽索引写入（上游 bug：y 用了 bit2/3 而非 bit0/1）。
-                // 按同一公式反解每个世界 quart 的槽位，即可还原正确坐标。
+                // (upstream bug: y uses bits 2-3, not 0-1); applying the same formula to
+                // each world quart finds its slot and recovers the right coordinates.
                 for (int qy = 0; qy < 4; qy++) {
                     for (int qz = 0; qz < 4; qz++) {
                         for (int qx = 0; qx < 4; qx++) {
@@ -381,17 +381,17 @@ public final class FabricChunkGet extends CharGetBlocks {
             Set<UUID> applyRemoves = Set.copyOf(entityRemoves);
             CompletableFuture<Void> applied = new CompletableFuture<>();
             level.getServer().execute(() -> {
-                // 阶段隔离：任一子阶段失败不再吞掉后续步骤，日志直接点名断点。
+                // stages are isolated: a failing stage no longer swallows the rest,
+                // and the log names it
                 var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
                 try {
                     if (async) {
-                        // 快路径：绕过 ServerLevel.setBlock，直接写 section 调色板。
-                        // 每方块成本从"调色板+光照检查+独立客户端包+markAndNotify"
-                        // 降为"调色板写 + 4 高度图 update"，客户端同步改为每区块
-                        // 一个整块包（tick 尾 flush）。
+                        // fast path: write the section palette instead of ServerLevel.setBlock,
+                        // so a block costs a palette write plus heightmap updates, and clients
+                        // get one full chunk packet at tick end
                         LevelChunkSection section = null;
                         int sectionIndex = Integer.MIN_VALUE;
-                        // 高度图实例随 chunk 恒定，循环外解析一次（免每块迭代分配）
+                        // heightmap instances are fixed per chunk, resolve them once
                         List<Heightmap> heightmaps = List.copyOf(chunk.getHeightmaps())
                                 .stream().map(Map.Entry::getValue).toList();
                         for (PendingBlock p : applyBlocks) {
@@ -434,8 +434,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 try {
                     if (async) {
-                        // 直接写入路径不产生逐块客户端包，统一走 tick 尾整块重发
-                        // （光照队列已在该 tick 处理，重发包携带编辑后的光照）。
+                        // direct writes send no per-block packets; the tick-end chunk resend
+                        // runs after this tick's light queue, so it carries the edited light
                         ChunkPackets.queueChunkResend(chunk);
                     }
                     if (finalize != null) {
@@ -486,21 +486,19 @@ public final class FabricChunkGet extends CharGetBlocks {
      * render), light check on changed light properties, block entity removal and
      * creation.
      *
-     * <p>跳过 onPlace / 邻居更新 / POI / affectNeighborsAfterRemoval——
-     * async 大编辑语义本就不做物理结算。客户端同步由 tick 尾的整块重发承担，
-     * 不在此处逐块发包。
+     * <p>onPlace, neighbour updates, POI and affectNeighborsAfterRemoval are skipped:
+     * async edits never resolve physics. Clients are synced by the tick-end chunk
+     * resend, not per block.
      */
     private static void applyBlockDirect(ServerLevel level, LevelChunk chunk,
             LevelChunkSection section, List<Heightmap> heightmaps, PendingBlock p) {
         BlockPos pos = p.pos();
-        // nmsState 已在收集段（FJ 并行线程）转换，主线程零 transmog；
-        // old 由 setBlockState 返回，驱动后续差异操作。
         net.minecraft.world.level.block.state.BlockState newState = p.nmsState();
         boolean wasEmpty = section.hasOnlyAir();
         net.minecraft.world.level.block.state.BlockState old = section.setBlockState(
                 pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, newState);
         for (Heightmap heightmap : heightmaps) {
-            // 26.1.2 Heightmap.update 收区块本地 x/z（vanilla 传 getX()&15）+ 世界 y
+            // chunk-local x/z (vanilla passes getX() & 15) and world y
             heightmap.update(pos.getX() & 15, pos.getY(), pos.getZ() & 15, newState);
         }
         boolean isEmpty = section.hasOnlyAir();
@@ -512,13 +510,13 @@ public final class FabricChunkGet extends CharGetBlocks {
         }
         if (old != null && LightEngine.hasDifferentLightProperties(old, newState)) {
             level.getChunkSource().getLightEngine().checkBlock(pos);
-            // 与参考适配器一致：光照变更时标记 chunk 光照待重算（保存正确性）
+            // as the reference adapter does: flag the chunk light after a light change
             chunk.setLightCorrect(true);
         }
         if (newState.hasBlockEntity()) {
             BlockEntity existing = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
             if (existing == null || !existing.isValidBlockState(newState)) {
-                // hasBlockEntity() 蕴含 block 是 EntityBlock（与 vanilla 同款 cast）
+                // hasBlockEntity() implies an EntityBlock (vanilla makes the same cast)
                 BlockEntity created = ((net.minecraft.world.level.block.EntityBlock) newState.getBlock())
                         .newBlockEntity(pos, newState);
                 if (created != null) {
@@ -526,8 +524,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
             }
         } else if (old != null && old.hasBlockEntity()) {
-            // 非 tile 目标位：旧方块带 BE（如箱子被替换为石头）→ 先清共享库存再移除。
-            // tile 位不做此步：随后 applyTiles 写入的 NBT 即权威内容。
+            // a block entity replaced by a plain block (chest to stone): clear the shared
+            // inventory first; tile targets skip this, the NBT applied later is authoritative
             if (!p.tile()) {
                 clearContainerStatic(level, pos);
             }
@@ -562,7 +560,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                 continue;
             }
             var nativeTag = NBTConverter.toNative(pending.tag().linTag());
-            // Collector 会把 loadWithComponents 丢弃的字段/原因记录下来（DISCARDING 则完全静默）。
+            // Collector records what loadWithComponents dropped and why (DISCARDING is silent)
             var problems = new ProblemReporter.Collector();
             blockEntity.loadWithComponents(TagValueInput.create(
                     problems, level.registryAccess(), nativeTag));
@@ -592,7 +590,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                 .lookup(Registries.BIOME)
                 .orElseThrow()
                 .getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id())));
-        // 四分坐标 = 区段内方块坐标 >> 2（x/y/z 都是），不是 world & 3
+        // quart coordinates are the in-section block coordinates >> 2 on every axis, not world & 3
         biomes.getAndSetUnchecked((x & 15) >> 2, (y & 15) >> 2, (z & 15) >> 2, holder);
         target.markUnsaved();
     }

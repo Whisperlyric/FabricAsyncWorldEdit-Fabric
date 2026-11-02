@@ -27,12 +27,13 @@ import java.lang.reflect.Method;
 import java.util.UUID;
 
 /**
- * Open Parties and Claims（区块领地）的编辑准入判定，经官方静态入口
- * {@code OpenPACServerAPI.get(server)} → {@code IChunkProtectionAPI
- * .hasChunkAccess(uuid, dim, cx, cz)}（含个人领地/party 共享/信任组判定）。
+ * Open Parties and Claims edit access, via the official static entry
+ * {@code OpenPACServerAPI.get(server)} then
+ * {@code IChunkProtectionAPI.hasChunkAccess(uuid, dim, cx, cz)} (covers personal
+ * claims, party sharing and trust groups).
  *
- * <p>整条链反射实现：OPAC 是可选 mod，未安装/未初始化时一律放行。
- * 判定缓存到方法调用级，无每方块开销（call() 每区块一次）。
+ * <p>Fully reflective: OPAC is optional, and an absent or uninitialized OPAC always
+ * allows. Methods are resolved once; call() checks once per chunk, never per block.
  */
 public final class OpacGuard {
 
@@ -60,21 +61,20 @@ public final class OpacGuard {
                     UUID.class, Identifier.class, int.class, int.class);
             return true;
         } catch (ReflectiveOperationException | NoClassDefFoundError e) {
-            // OPAC 未安装
+            // OPAC not installed
             return false;
         }
     }
 
-    /** OPAC 是否已接入（可用于提示/开关）。 */
+    /** Whether OPAC is hooked up (for hints or toggles). */
     public static boolean available() {
         return probe();
     }
 
     /**
-     * 判定 {@code playerId} 在 {@code level} 的 {@code (chunkX, chunkZ)} 区块是否
-     * 允许编辑。
+     * Whether {@code playerId} may edit chunk {@code (chunkX, chunkZ)} of {@code level}.
      *
-     * @return true=允许（或 OPAC 未安装/判定失败，保守放行）
+     * @return true if allowed, or if OPAC is absent or the check fails (allow by default)
      */
     public static boolean allows(ServerLevel level, UUID playerId, int chunkX, int chunkZ) {
         if (!probe()) {

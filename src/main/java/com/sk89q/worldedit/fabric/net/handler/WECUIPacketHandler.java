@@ -80,11 +80,12 @@ public final class WECUIPacketHandler {
         // client joining before the receiver) may never deliver their own
         // handshake. Idempotent.
         //
-        // 握手串必须是 "v|<版本>" 而非 "init|..."：LocalSession 对无 CUI 支持的
-        // 会话只解析 "v" 前缀（置位 + 重发选区），"init" 会被静默忽略。
+        // The handshake must be "v|<version>", not "init|...": for a session without CUI
+        // support LocalSession only parses the "v" prefix (enables CUI and resends the
+        // selection) and silently ignores "init".
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.player;
-            // 模式为会话级（重连恢复默认 CUI），按当前模式分派
+            // the mode is per session (a reconnect restores CUI); dispatch on it
             if (SelViewRegistry.mode(player.getUUID()) == SelViewRegistry.Mode.CUI) {
                 reinitialize(player);
             }
@@ -92,8 +93,8 @@ public final class WECUIPacketHandler {
     }
 
     /**
-     * 重新握手并重发当前选区（s + 各点）。用于客户端 CUI 渲染状态丢失后的
-     * 服务端侧自救：{@code /fawecui}。
+     * Re-handshakes and resends the current selection (shape and points): the
+     * server-side recovery behind {@code /fawecui} when the client lost its CUI state.
      */
     public static void reinitialize(ServerPlayer player) {
         if (!AVAILABLE) {
@@ -109,7 +110,7 @@ public final class WECUIPacketHandler {
         if (!AVAILABLE) {
             return;
         }
-        // 隐藏模式：停发 CUI 包
+        // hide mode: stop sending CUI packets
         if (SelViewRegistry.mode(player.getUUID()) == SelViewRegistry.Mode.OFF) {
             return;
         }

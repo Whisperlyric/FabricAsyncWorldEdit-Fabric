@@ -59,15 +59,14 @@ public interface FabricPermissionsProvider {
     }
 
     /**
-     * 经 fabric-api 内置权限模块（fabric-permission-api-v1）查询：权限 mod
-     * （LuckPerms Fabric、open-parties-and-claims 等）注册的判定优先生效，
-     * 查询不到（null）时回落 fallback（原版 op 判定）。对应官方 WorldEdit
-     * fabric 适配层 FabricPermissionsProvider 的 v1 路径。
+     * Queries fabric-api's built-in permission module (fabric-permission-api-v1): checks
+     * registered by permission mods (LuckPerms Fabric, open-parties-and-claims, ...) win,
+     * and an unanswered query (null) falls back to vanilla op checks. Mirrors the v1
+     * path of the official WorldEdit fabric FabricPermissionsProvider.
      *
-     * <p>该模块只在较新的 fabric-api 内嵌（实例 26.1.2 用 0.155.3 含 1.0.3；
-     * 26.3 聚合反而不含，官方靠自带 jar-in-jar 兜底），故全程反射，
-     * {@link #create} 返回 null 表示模块缺失，由调用方回落原版 provider，
-     * 避免编译期与三版本运行期的双重耦合。
+     * <p>Only newer fabric-api bundles the module (0.155.3 on 26.1.2 ships 1.0.3; the
+     * 26.3 aggregate does not, official WE ships it jar-in-jar), so access is fully
+     * reflective and {@link #create} returns null when it is missing.
      */
     class FabricApiPermissionsProvider implements FabricPermissionsProvider {
 
@@ -83,13 +82,13 @@ public interface FabricPermissionsProvider {
                 Class<?> ownerClass = Class.forName("net.fabricmc.fabric.api.permission.v1.PermissionContextOwner");
                 check = ownerClass.getMethod("checkPermission", nodeClass);
             } catch (ReflectiveOperationException e) {
-                // 模块缺失：字段保持 null，create() 返回 null
+                // module missing: fields stay null and create() returns null
             }
             NODE_OF = nodeOf;
             CHECK_PERMISSION = check;
         }
 
-        /** 模块可用则返回 provider，否则返回 null（调用方回落原版）。 */
+        /** The provider if the module is available, otherwise null (callers fall back to vanilla). */
         public static FabricApiPermissionsProvider create(FabricPermissionsProvider fallback) {
             return NODE_OF != null && CHECK_PERMISSION != null
                 ? new FabricApiPermissionsProvider(fallback)
@@ -124,9 +123,9 @@ public interface FabricPermissionsProvider {
         }
 
         /**
-         * 权限节点形如 {@code worldedit.region.set}，按首个 '.' 拆为
-         * Identifier 的 namespace 与 path；出现非法字符（Identifier 仅允许
-         * [a-z0-9_.-]，路径另允许 '/'）时返回 null，走 fallback。
+         * Splits a node like {@code worldedit.region.set} at the first '.' into the
+         * Identifier namespace and path; returns null (use the fallback) for characters
+         * Identifier rejects ([a-z0-9_.-], plus '/' in the path).
          */
         private static Object createNode(String permission) {
             int dot = permission.indexOf('.');

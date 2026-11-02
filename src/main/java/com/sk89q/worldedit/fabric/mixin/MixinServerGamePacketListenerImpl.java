@@ -32,16 +32,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 左键空气（挥动）检测，移植自官方 WorldEdit fabric 适配层的
- * MixinServerGamePacketListenerImpl。Fabric API 没有"左键空气"回调，
- * 只能从挥动包推断：动作包 START_DESTROY_BLOCK 自带一次挥动，先计数
- * 抵消；未被抵消的挥动 = 左键空气，交给 WE 工具链（superpickaxe 等）。
- *
- * 版本适配说明（无需 //#if）：26.3 把 handleAnimate/ServerboundSwingPacket
- * 改名为 handlePunch/ServerboundPunchPacket，但两个名字在各自版本里互斥，
- * {@code method} 多候选写法可让 mixin 自行命中；两版该处理器都先调
- * {@code resetLastActionTime}，以它为注入锚点即全版本稳定；回调不取包
- * 参数即规避包类的改名差异。
+ * Left-click-on-air detection, ported from the official WorldEdit fabric adapter.
+ * Fabric API has no such callback, so it is inferred from swing packets: a
+ * START_DESTROY_BLOCK action carries its own swing and is counted off first; any swing
+ * left over is a left click on air and goes to the WE tool chain (superpickaxe etc.).
+ * 26.3 renamed handleAnimate/ServerboundSwingPacket to handlePunch/ServerboundPunchPacket,
+ * picked per version by //#if. Both handlers call {@code resetLastActionTime} first,
+ * the stable injection anchor, and the callback takes no packet argument to stay clear
+ * of the renamed packet class.
  */
 @Mixin(ServerGamePacketListenerImpl.class)
 public abstract class MixinServerGamePacketListenerImpl {
