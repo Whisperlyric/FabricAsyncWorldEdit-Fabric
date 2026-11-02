@@ -52,7 +52,11 @@ public abstract class MixinServerGamePacketListenerImpl {
     @Unique
     private int fawe$ignoreSwingPackets = 0;
 
-    @Inject(method = {"handleAnimate", "handlePunch"},
+    //#if MC >= 260300
+    //$$ @Inject(method = "handlePunch",
+    //#else
+    @Inject(method = "handleAnimate",
+    //#endif
         at = @At(value = "INVOKE",
             target = "Lnet/minecraft/server/level/ServerPlayer;resetLastActionTime()V"))
     private void fawe$onSwing(CallbackInfo ci) {

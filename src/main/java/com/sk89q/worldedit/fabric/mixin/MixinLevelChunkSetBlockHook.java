@@ -36,7 +36,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.Slice;
 
 import javax.annotation.Nullable;
 
@@ -65,9 +64,6 @@ public abstract class MixinLevelChunkSetBlockHook extends ChunkAccess implements
 
     @Redirect(
         method = "setBlockState",
-        slice = @Slice(
-            from = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/state/BlockState;is(Lnet/minecraft/world/level/block/Block;)Z")
-        ),
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/state/BlockState;onPlace(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)V")
     )
     public void setBlockStateHook(BlockState target, Level world, BlockPos pos, BlockState old, boolean move) {
