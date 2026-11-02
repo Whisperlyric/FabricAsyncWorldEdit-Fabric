@@ -96,6 +96,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Collectors;
 
 import static com.google.common.base.Preconditions.checkNotNull;
@@ -127,12 +129,33 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     /**
+     * Registries seen by {@link #getRegistry}, kept so edits still draining on the queue
+     * when the server stops (final {@code //undo}, a queued mask edit) can finish their
+     * history capture instead of dying on {@code IllegalStateException: Currently invalid}.
+     * The registry objects stay usable in memory after stop.
+     */
+    private static final ConcurrentMap<ResourceKey<? extends Registry<?>>, Registry<?>> REGISTRY_CACHE =
+            new ConcurrentHashMap<>();
+
+    /**
      * {@return current server's registry} Not for long-term storage.
      *
      * @param key the registry key
      */
+    @SuppressWarnings("unchecked")
     public static <T> Registry<T> getRegistry(ResourceKey<Registry<T>> key) {
-        return LIFECYCLED_SERVER.valueOrThrow().registryAccess().lookupOrThrow(key);
+        try {
+            Registry<T> registry = LIFECYCLED_SERVER.valueOrThrow().registryAccess().lookupOrThrow(key);
+            REGISTRY_CACHE.put((ResourceKey<? extends Registry<?>>) key, registry);
+            return registry;
+        } catch (IllegalStateException e) {
+            // server already stopping: fall back to the last registry seen for this key
+            Registry<?> cached = REGISTRY_CACHE.get(key);
+            if (cached != null) {
+                return (Registry<T>) cached;
+            }
+            throw e;
+        }
     }
 
     private FabricPermissionsProvider provider;
