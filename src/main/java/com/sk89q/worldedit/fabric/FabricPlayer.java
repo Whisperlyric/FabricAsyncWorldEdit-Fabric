@@ -61,6 +61,14 @@ public class FabricPlayer extends AbstractPlayerActor {
         ThreadSafeCache.getInstance().getOnlineIds().add(getUniqueId());
     }
 
+    /**
+     * Exposes the backing server player for integrations that need native APIs beyond
+     * the WorldEdit actor surface (e.g. item components on client-visible stacks).
+     */
+    public ServerPlayer getServerPlayer() {
+        return this.player;
+    }
+
     @Override
     public UUID getUniqueId() {
         return player.getUUID();
