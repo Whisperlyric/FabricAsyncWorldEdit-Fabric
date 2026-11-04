@@ -119,3 +119,21 @@ jar {
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
+
+// Publish the built mod jar into the sibling local-maven repo so sibling projects
+// (arceon-fabric) and IDE Gradle syncs resolve it as a normal Maven dependency
+// instead of a fileTree jar that some IDE setups fail to index.
+apply plugin: 'maven-publish'
+publishing {
+    publications {
+        faweFabric(MavenPublication) {
+            groupId = project.maven_group
+            artifactId = "fawe-fabric-${project.minecraft_version}"
+            version = project.mod_version
+            artifact jar
+        }
+    }
+    repositories {
+        maven { url = uri(rootProject.file('../local-maven')) }
+    }
+}
