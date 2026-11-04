@@ -35,7 +35,6 @@ import com.sk89q.worldedit.util.Location;
 import com.sk89q.worldedit.util.formatting.WorldEditText;
 import com.sk89q.worldedit.util.formatting.component.TextUtils;
 import com.sk89q.worldedit.util.formatting.text.Component;
-import com.sk89q.worldedit.util.formatting.text.TranslatableComponent;
 import com.sk89q.worldedit.util.formatting.text.serializer.gson.GsonComponentSerializer;
 import com.sk89q.worldedit.world.World;
 import com.sk89q.worldedit.world.block.BlockStateHolder;
@@ -168,10 +167,9 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     @Override
     public void print(Component component) {
-        // FAWE start - Add FAWE prefix to all messages (as FAWE bukkit's print does: the
-        // fawe.prefix template adds the [FAWE] prefix and the default grey/red styling)
-        var withPrefix = TranslatableComponent.of("prefix", component);
-        var formatted = Caption.color(WorldEditText.format(withPrefix, getLocale()), getLocale());
+        // FAWE start - no global "(FAWE)" prefix in this Fabric port. The component keeps
+        // its own styling; the Bukkit-style prefix template is intentionally not applied.
+        var formatted = Caption.color(WorldEditText.format(component, getLocale()), getLocale());
         this.player.sendSystemMessage(ComponentConverter.Serializer.fromJson(
             GsonComponentSerializer.INSTANCE.serialize(formatted),
             player.level().registryAccess()
