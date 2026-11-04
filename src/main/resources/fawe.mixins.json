@@ -5,6 +5,7 @@
   "mixins": [
     "AccessorServerPlayerGameMode",
     "MixinLevelChunkSetBlockHook",
+    "MixinLocalSession",
     "MixinMinecraftServer",
     "MixinServerGamePacketListenerImpl"
   ],
