@@ -498,6 +498,15 @@ public class FabricWorldEdit implements ModInitializer {
             }
             settings.HISTORY.USE_DATABASE = false;
             settings.REGION_RESTRICTIONS = false;
+            // NMSRelighter must stay off on Fabric: every relight getBlock resolves to
+            // ServerChunkCache.getChunk, which on the integrated server blocks the FAWE
+            // apply thread on server-thread chunk loads while the server thread itself
+            // serializes those loads — a large edit (//resize 20 on 3x1x3 was observed)
+            // wedges the keyed queue and every later FAWE/Arceon command hangs. Our
+            // writes go through native access, so vanilla already updates light itself.
+            settings.LIGHTING.MODE = 0;
+            settings.LIGHTING.ASYNC = false;
+            settings.LIGHTING.DELAY_PACKET_SENDING = false;
         } catch (Exception e) {
             LOGGER.error("Failed to initialize FAWE for Fabric", e);
         }
