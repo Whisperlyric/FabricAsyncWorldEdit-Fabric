@@ -380,7 +380,7 @@ public final class FabricChunkGet extends CharGetBlocks {
             List<FaweCompoundTag> applyEntities = List.copyOf(pendingEntities);
             Set<UUID> applyRemoves = Set.copyOf(entityRemoves);
             CompletableFuture<Void> applied = new CompletableFuture<>();
-            level.getServer().execute(() -> {
+            Runnable apply = () -> {
                 // stages are isolated: a failing stage no longer swallows the rest,
                 // and the log names it
                 var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
@@ -445,7 +445,12 @@ public final class FabricChunkGet extends CharGetBlocks {
                     log.error("[FAWE-APPLY] resend/finalize 阶段失败", t);
                 }
                 applied.complete(null);
-            });
+            };
+            if (level.getServer().isSameThread()) {
+                apply.run();
+            } else {
+                level.getServer().execute(apply);
+            }
             @SuppressWarnings({"unchecked", "rawtypes"})
             T future = (T) (java.util.concurrent.Future) applied;
             return future;
@@ -959,3 +964,4 @@ public final class FabricChunkGet extends CharGetBlocks {
         return chunk;
     }
 }
+
