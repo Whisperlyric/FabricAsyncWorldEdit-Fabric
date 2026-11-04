@@ -458,6 +458,15 @@ public class FabricWorldEdit implements ModInitializer {
         initFawe();
         setupRegistries(minecraftServer);
 
+        // SERVER_STARTED can run on the render thread for an integrated server.
+        // FAWE's QueueHandler checks Fawe.isMainThread() from the server tick, so pin
+        // the main thread to the actual server thread on the next server task.
+        minecraftServer.execute(() -> {
+            if (Fawe.instance() != null) {
+                Fawe.instance().setMainThread();
+            }
+        });
+
         config.load();
         WorldEdit.getInstance().getEventBus().post(new ConfigurationLoadEvent(config));
         WorldEdit.getInstance().getEventBus().post(new PlatformReadyEvent(platform));
