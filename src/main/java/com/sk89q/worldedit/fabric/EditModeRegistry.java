@@ -62,4 +62,9 @@ public final class EditModeRegistry {
         ASYNC_BY_PLAYER.put(playerId, async);
     }
 
+    /** Drops a disconnected player's preference; keeps the map bounded. */
+    public static void clear(UUID playerId) {
+        ASYNC_BY_PLAYER.remove(playerId);
+    }
+
 }
