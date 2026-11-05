@@ -146,7 +146,7 @@ public class FabricWorldEdit implements ModInitializer {
     public static <T> Registry<T> getRegistry(ResourceKey<Registry<T>> key) {
         try {
             Registry<T> registry = LIFECYCLED_SERVER.valueOrThrow().registryAccess().lookupOrThrow(key);
-            REGISTRY_CACHE.put((ResourceKey<? extends Registry<?>>) key, registry);
+            REGISTRY_CACHE.put(key, registry);
             return registry;
         } catch (IllegalStateException e) {
             // server already stopping: fall back to the last registry seen for this key
@@ -211,7 +211,7 @@ public class FabricWorldEdit implements ModInitializer {
         AttackBlockCallback.EVENT.register(this::onLeftClickBlock);
         UseBlockCallback.EVENT.register(this::onRightClickBlock);
         UseItemCallback.EVENT.register(this::onRightClickItem);
-        LOGGER.info("WorldEdit for Fabric (version " + getInternalVersion() + ") is loaded");
+        LOGGER.info("WorldEdit for Fabric (version {}) is loaded", getInternalVersion());
 
 
         // Sodium 0.9.x's NVIDIA driver workarounds (GL_DEBUG_OUTPUT_SYNCHRONOUS, threaded
