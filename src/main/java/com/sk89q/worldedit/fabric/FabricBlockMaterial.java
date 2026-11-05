@@ -74,7 +74,7 @@ public class FabricBlockMaterial extends PassthroughBlockMaterial {
 
     @Override
     public boolean isMovementBlocker() {
-        return false;
+        return block.isSolid();
     }
 
     @Override
