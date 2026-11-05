@@ -89,6 +89,8 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -341,7 +343,75 @@ public class FabricWorld extends AbstractWorld {
 
     @Override
     public boolean generateTree(TreeType type, EditSession editSession, BlockVector3 position) throws MaxChangedBlocksException {
-        return false;
+        if (!(getWorld() instanceof ServerLevel level)) {
+            return false;
+        }
+        net.minecraft.world.level.block.state.BlockState sapling = saplingFor(type, level.getRandom());
+        if (sapling == null) {
+            return false;
+        }
+        BlockPos pos = new BlockPos(position.x(), position.y(), position.z());
+        net.minecraft.world.level.block.state.BlockState old = level.getBlockState(pos);
+        if (!level.setBlock(pos, sapling, 3)) {
+            return false;
+        }
+        //#if MC >= 260300
+        //$$ if (!(sapling.getBlock() instanceof BonemealableBlock grower)
+        //$$         || !grower.isValidBonemealTarget(level, pos, sapling, net.minecraft.world.level.block.BonemealSource.INTERACTION)) {
+        //#else
+        if (!(sapling.getBlock() instanceof BonemealableBlock grower)
+                || !grower.isValidBonemealTarget(level, pos, sapling)) {
+        //#endif
+            level.setBlock(pos, old, 3);
+            return false;
+        }
+        //#if MC >= 260300
+        //$$ grower.performBonemeal(level, level.getRandom(), pos, sapling, net.minecraft.world.level.block.BonemealSource.INTERACTION);
+        //#else
+        grower.performBonemeal(level, level.getRandom(), pos, sapling);
+        //#endif
+        if (level.getBlockState(pos).getBlock() == sapling.getBlock()) {
+            level.setBlock(pos, old, 3);
+            return false;
+        }
+        return true;
+    }
+
+    private static net.minecraft.world.level.block.state.BlockState saplingFor(TreeType type, RandomSource random) {
+        return switch (type) {
+            case TREE, BIG_TREE, SWAMP -> Blocks.OAK_SAPLING.defaultBlockState();
+            case REDWOOD, TALL_REDWOOD, MEGA_REDWOOD, RANDOM_REDWOOD, PINE -> Blocks.SPRUCE_SAPLING.defaultBlockState();
+            case BIRCH, TALL_BIRCH, RANDOM_BIRCH -> Blocks.BIRCH_SAPLING.defaultBlockState();
+            case JUNGLE, SMALL_JUNGLE, SHORT_JUNGLE, RANDOM_JUNGLE, JUNGLE_BUSH -> Blocks.JUNGLE_SAPLING.defaultBlockState();
+            case ACACIA -> Blocks.ACACIA_SAPLING.defaultBlockState();
+            case DARK_OAK -> Blocks.DARK_OAK_SAPLING.defaultBlockState();
+            case AZALEA -> Blocks.AZALEA.defaultBlockState();
+            case MANGROVE, TALL_MANGROVE -> Blocks.MANGROVE_PROPAGULE.defaultBlockState();
+            case CHERRY -> Blocks.CHERRY_SAPLING.defaultBlockState();
+            case PALE_OAK, PALE_OAK_CREAKING -> Blocks.PALE_OAK_SAPLING.defaultBlockState();
+            case RED_MUSHROOM -> Blocks.RED_MUSHROOM.defaultBlockState();
+            case BROWN_MUSHROOM -> Blocks.BROWN_MUSHROOM.defaultBlockState();
+            case CRIMSON_FUNGUS -> Blocks.CRIMSON_FUNGUS.defaultBlockState();
+            case WARPED_FUNGUS -> Blocks.WARPED_FUNGUS.defaultBlockState();
+            case RANDOM_MUSHROOM -> random.nextBoolean()
+                    ? Blocks.RED_MUSHROOM.defaultBlockState()
+                    : Blocks.BROWN_MUSHROOM.defaultBlockState();
+            case RANDOM -> {
+                net.minecraft.world.level.block.state.BlockState[] choices = {
+                    Blocks.OAK_SAPLING.defaultBlockState(),
+                    Blocks.SPRUCE_SAPLING.defaultBlockState(),
+                    Blocks.BIRCH_SAPLING.defaultBlockState(),
+                    Blocks.JUNGLE_SAPLING.defaultBlockState(),
+                    Blocks.ACACIA_SAPLING.defaultBlockState(),
+                    Blocks.DARK_OAK_SAPLING.defaultBlockState(),
+                    Blocks.MANGROVE_PROPAGULE.defaultBlockState(),
+                    Blocks.CHERRY_SAPLING.defaultBlockState(),
+                    Blocks.PALE_OAK_SAPLING.defaultBlockState()
+                };
+                yield choices[random.nextInt(choices.length)];
+            }
+            case CHORUS_PLANT -> null;
+        };
     }
 
     public boolean generateFeature(ConfiguredFeatureType type, EditSession editSession, BlockVector3 position) {
