@@ -47,8 +47,10 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 
 public class FabricPlayer extends AbstractPlayerActor {
@@ -66,6 +68,24 @@ public class FabricPlayer extends AbstractPlayerActor {
      */
     public ServerPlayer getServerPlayer() {
         return this.player;
+    }
+
+    /**
+     * Meta must live per-player UUID, not per-wrapper instance: adaptPlayer() creates a
+     * fresh FabricPlayer per call, and FAWE's @Confirm handshake (setMeta("cmdConfirm")
+     * during the blocked command, deleteMeta in //confirm) crosses two separate actor
+     * instances. Keying by UUID also keeps respawn/world-change wrappers consistent.
+     */
+    private static final Map<UUID, Map<String, Object>> META_BY_UUID = new ConcurrentHashMap<>();
+
+    @Override
+    public Map<String, Object> getRawMeta() {
+        return META_BY_UUID.computeIfAbsent(this.player.getUUID(), u -> new ConcurrentHashMap<>());
+    }
+
+    /** Drops a disconnected player's meta map so the store stays bounded. */
+    public static void clearMeta(UUID uuid) {
+        META_BY_UUID.remove(uuid);
     }
 
     @Override

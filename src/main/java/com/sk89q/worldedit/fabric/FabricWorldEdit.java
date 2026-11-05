@@ -614,6 +614,7 @@ public class FabricWorldEdit implements ModInitializer {
     private void onPlayerDisconnect(ServerGamePacketListenerImpl handler, MinecraftServer server) {
         debouncer.clearInteraction(adaptPlayer(handler.player));
         EditModeRegistry.clear(handler.player.getUUID());
+        FabricPlayer.clearMeta(handler.player.getUUID());
 
         WorldEdit.getInstance().getEventBus()
             .post(new SessionIdleEvent(new FabricPlayer.SessionKeyImpl(handler.player)));
