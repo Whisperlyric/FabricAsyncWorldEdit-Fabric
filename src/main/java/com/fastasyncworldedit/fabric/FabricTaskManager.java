@@ -98,7 +98,17 @@ public class FabricTaskManager extends TaskManager {
     private void runOnMain(Runnable runnable) {
         MinecraftServer server = serverSupplier.get();
         if (server != null) {
-            server.execute(runnable);
+            // Integrated servers run SERVER_STARTED on the render thread, so the
+            // one-shot pin in FabricWorldEdit can race with FAWE's first queue
+            // task. Pin again on the task that is about to run: server.execute()
+            // guarantees this is the real server thread (or runs inline during
+            // shutdown, where it is already the current thread).
+            server.execute(() -> {
+                if (com.fastasyncworldedit.core.Fawe.instance() != null) {
+                    com.fastasyncworldedit.core.Fawe.instance().setMainThread();
+                }
+                runnable.run();
+            });
         } else {
             runnable.run();
         }
