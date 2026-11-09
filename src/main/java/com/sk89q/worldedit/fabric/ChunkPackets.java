@@ -57,9 +57,16 @@ public final class ChunkPackets {
     private ChunkPackets() {
     }
 
+    /** True if {@code chunk} is still the instance the chunk map tracks. */
+    private static boolean isLive(ServerLevel level, LevelChunk chunk) {
+        // A queued resend can outlive the chunk's ticket; serialising a detached
+        // instance would resend stale data over the live one.
+        return level.getChunkSource().getChunkNow(chunk.getPos().x(), chunk.getPos().z()) == chunk;
+    }
+
     /** Re-sends the full chunk + light payload to every player tracking {@code chunk}. */
     public static void resend(LevelChunk chunk) {
-        if (!(chunk.getLevel() instanceof ServerLevel level)) {
+        if (!(chunk.getLevel() instanceof ServerLevel level) || !isLive(level, chunk)) {
             return;
         }
         var players = level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false);

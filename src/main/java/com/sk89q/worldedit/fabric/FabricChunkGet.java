@@ -381,6 +381,12 @@ public final class FabricChunkGet extends CharGetBlocks {
                 // stages are isolated: a failing stage no longer swallows the rest,
                 // and the log names it
                 var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
+                // Re-resolve the chunk at apply time. A deferred apply can outlive the
+                // ticket that loaded it (TicketType.UNKNOWN expires after one tick), and
+                // writing into a detached LevelChunk silently loses the edit. If the
+                // chunk unloaded, the server reloads it here and the edit lands on the
+                // authoritative instance, which is then saved normally.
+                LevelChunk liveChunk = level.getChunk(chunk.getPos().x(), chunk.getPos().z());
                 try {
                     if (async) {
                         // fast path: write the section palette instead of ServerLevel.setBlock,
@@ -389,17 +395,17 @@ public final class FabricChunkGet extends CharGetBlocks {
                         LevelChunkSection section = null;
                         int sectionIndex = Integer.MIN_VALUE;
                         // heightmap instances are fixed per chunk, resolve them once
-                        List<Heightmap> heightmaps = List.copyOf(chunk.getHeightmaps())
+                        List<Heightmap> heightmaps = List.copyOf(liveChunk.getHeightmaps())
                                 .stream().map(Map.Entry::getValue).toList();
                         for (PendingBlock p : applyBlocks) {
-                            int idx = chunk.getSectionIndex(p.pos().getY());
+                            int idx = liveChunk.getSectionIndex(p.pos().getY());
                             if (idx != sectionIndex) {
-                                section = chunk.getSection(idx);
+                                section = liveChunk.getSection(idx);
                                 sectionIndex = idx;
                             }
-                            applyBlockDirect(level, chunk, section, heightmaps, p);
+                            applyBlockDirect(level, liveChunk, section, heightmaps, p);
                         }
-                        chunk.markUnsaved();
+                        liveChunk.markUnsaved();
                     } else {
                         for (PendingBlock p : applyBlocks) {
                             // Clearing a tile container before placing its replacement can
@@ -420,7 +426,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                     log.error("[FAWE-APPLY] tiles 阶段失败（{} 个）", applyTiles.size(), t);
                 }
                 try {
-                    applyBiomes(level, applyBiomes);
+                    applyBiomes(level, liveChunk, applyBiomes);
                 } catch (Throwable t) {
                     log.error("[FAWE-APPLY] biomes 阶段失败（{} 个）", applyBiomes.size(), t);
                 }
@@ -433,7 +439,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                     if (async) {
                         // direct writes send no per-block packets; the tick-end chunk resend
                         // runs after this tick's light queue, so it carries the edited light
-                        ChunkPackets.queueChunkResend(chunk);
+                        ChunkPackets.queueChunkResend(liveChunk);
                     }
                     if (finalize != null) {
                         finalize.run();
@@ -579,7 +585,7 @@ public final class FabricChunkGet extends CharGetBlocks {
         }
     }
 
-    private void applyBiomes(ServerLevel level, List<PendingBiome> biomes) {
+    private void applyBiomes(ServerLevel level, LevelChunk chunk, List<PendingBiome> biomes) {
         if (biomes.isEmpty()) {
             return;
         }
