@@ -201,6 +201,10 @@ public class FabricWorldEdit implements ModInitializer {
 
         ServerTickEvents.END_SERVER_TICK.register(ThreadSafeCache.getInstance());
         ServerTickEvents.END_SERVER_TICK.register(server -> ChunkPackets.flushBiomeResends());
+        // Chunk writes from FAWE's queue threads are applied here, budgeted per tick,
+        // so a large //undo spreads over several ticks instead of freezing one.
+        ServerTickEvents.START_SERVER_TICK.register(
+                com.sk89q.worldedit.fabric.internal.FabricPendingApplies::tick);
         CommandRegistrationCallback.EVENT.register(this::registerCommands);
         ServerLifecycleEvents.SERVER_STARTING.register(this::onStartingServer);
         ServerLifecycleEvents.SERVER_STARTED.register(this::onStartServer);
@@ -212,7 +216,6 @@ public class FabricWorldEdit implements ModInitializer {
         UseBlockCallback.EVENT.register(this::onRightClickBlock);
         UseItemCallback.EVENT.register(this::onRightClickItem);
         LOGGER.info("WorldEdit for Fabric (version {}) is loaded", getInternalVersion());
-
 
         // Sodium 0.9.x's NVIDIA driver workarounds (GL_DEBUG_OUTPUT_SYNCHRONOUS, threaded
         // optimizations off) serialize every startup GL call of a large pack and stall
@@ -528,6 +531,8 @@ public class FabricWorldEdit implements ModInitializer {
         WorldEdit we = WorldEdit.getInstance();
         FabricPlayer player = adaptPlayer((ServerPlayer) playerEntity);
         FabricWorld localWorld = getWorld(world);
+        // A click may read the world right after a command that is still applying.
+        com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainAll();
         Location pos = new Location(localWorld,
             blockPos.getX(),
             blockPos.getY(),
@@ -549,6 +554,7 @@ public class FabricWorldEdit implements ModInitializer {
         WorldEdit we = WorldEdit.getInstance();
         FabricPlayer player = adaptPlayer((ServerPlayer) playerEntity);
         FabricWorld localWorld = getWorld(world);
+        com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainAll();
         Location pos = new Location(localWorld,
             blockHitResult.getBlockPos().getX(),
             blockHitResult.getBlockPos().getY(),
@@ -575,10 +581,10 @@ public class FabricWorldEdit implements ModInitializer {
             return;
         }
 
+        com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainAll();
         boolean result = we.handleArmSwing(player);
         debouncer.setLastInteraction(player, result);
     }
-
     private InteractionResult onRightClickItem(Player playerEntity, Level world, InteractionHand hand) {
         if (skipInteractionEvent(playerEntity, hand)) {
             return InteractionResult.PASS;
@@ -592,6 +598,7 @@ public class FabricWorldEdit implements ModInitializer {
             return previousResult.get() ? InteractionResult.SUCCESS : InteractionResult.PASS;
         }
 
+        com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainAll();
         boolean result = we.handleRightClick(player);
         debouncer.setLastInteraction(player, result);
 

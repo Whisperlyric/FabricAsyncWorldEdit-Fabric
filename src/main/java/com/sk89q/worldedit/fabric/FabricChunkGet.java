@@ -446,10 +446,14 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 applied.complete(null);
             };
+            // Registered before it is scheduled: the next command drains whatever is
+            // still pending, so //set 0 followed by //stack 2 in the same tick reads
+            // the applied chunk instead of the pre-edit blocks. Off-thread applies are
+            // run by the start-of-tick handler, inside a time budget, so a large //undo
+            // cannot stall a single server tick.
+            Runnable task = com.sk89q.worldedit.fabric.internal.FabricPendingApplies.register(level, apply);
             if (level.getServer().isSameThread()) {
-                apply.run();
-            } else {
-                level.getServer().execute(apply);
+                task.run();
             }
             @SuppressWarnings({"unchecked", "rawtypes"})
             T future = (T) (java.util.concurrent.Future) applied;
