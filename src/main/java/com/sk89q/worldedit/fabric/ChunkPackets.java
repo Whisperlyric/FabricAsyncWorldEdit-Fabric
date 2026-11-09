@@ -32,7 +32,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -62,8 +62,14 @@ public final class ChunkPackets {
         if (!(chunk.getLevel() instanceof ServerLevel level)) {
             return;
         }
+        var players = level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false);
+        // Serialising a chunk + light for nobody is pure tick cost: a large //undo
+        // touches hundreds of chunks nobody is near.
+        if (players.isEmpty()) {
+            return;
+        }
         var packet = new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null);
-        for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false)) {
+        for (ServerPlayer player : players) {
             player.connection.send(packet);
         }
     }
@@ -80,8 +86,12 @@ public final class ChunkPackets {
         if (!(chunk.getLevel() instanceof ServerLevel level)) {
             return;
         }
+        var players = level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false);
+        if (players.isEmpty()) {
+            return;
+        }
         var packet = ClientboundChunksBiomesPacket.forChunks(List.of(chunk));
-        for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false)) {
+        for (ServerPlayer player : players) {
             player.connection.send(packet);
         }
     }
@@ -93,22 +103,32 @@ public final class ChunkPackets {
         }
     }
 
+    /**
+     * Sends at most {@link #MAX_RESENDS_PER_TICK} chunks and leaves the rest queued:
+     * sending every chunk of a large edit in one tick stalls the server and floods the
+     * client, which reads as "undo froze / broke".
+     */
+    private static final int MAX_RESENDS_PER_TICK = 64;
+
     /** Called once per server tick. */
     public static void flushBiomeResends() {
-        Set<LevelChunk> resends = new HashSet<>(PENDING_CHUNK_RESEND);
-        PENDING_CHUNK_RESEND.removeAll(resends);
-        for (LevelChunk chunk : resends) {
+        int budget = MAX_RESENDS_PER_TICK;
+        Iterator<LevelChunk> resends = PENDING_CHUNK_RESEND.iterator();
+        while (resends.hasNext() && budget-- > 0) {
+            LevelChunk chunk = resends.next();
+            resends.remove();
             resend(chunk);
         }
 
         if (PENDING_BIOMES.isEmpty()) {
             return;
         }
-        Set<LevelChunk> chunks = new HashSet<>(PENDING_BIOMES);
-        PENDING_BIOMES.removeAll(chunks);
-
+        budget = MAX_RESENDS_PER_TICK;
         Map<ServerLevel, List<net.minecraft.world.level.chunk.ChunkAccess>> byLevel = new HashMap<>();
-        for (LevelChunk chunk : chunks) {
+        Iterator<LevelChunk> biomes = PENDING_BIOMES.iterator();
+        while (biomes.hasNext() && budget-- > 0) {
+            LevelChunk chunk = biomes.next();
+            biomes.remove();
             if (chunk.getLevel() instanceof ServerLevel level) {
                 var accessible = level.getChunk(
                         chunk.getPos().getMinBlockX() >> 4,
@@ -129,10 +149,14 @@ public final class ChunkPackets {
         if (!(blockEntity.getLevel() instanceof ServerLevel level)) {
             return;
         }
-        var packet = ClientboundBlockEntityDataPacket.create(blockEntity);
         BlockPos pos = blockEntity.getBlockPos();
         ChunkPos chunkPos = new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4);
-        for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(chunkPos, false)) {
+        var players = level.getChunkSource().chunkMap.getPlayers(chunkPos, false);
+        if (players.isEmpty()) {
+            return;
+        }
+        var packet = ClientboundBlockEntityDataPacket.create(blockEntity);
+        for (ServerPlayer player : players) {
             player.connection.send(packet);
         }
     }
