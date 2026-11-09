@@ -195,12 +195,9 @@ public final class FabricChunkGet extends CharGetBlocks {
                     return getBlock(x, y, z).toBaseBlock(LazyReference.from(tag::linTag));
                 }
             }
-            // If the pre-edit snapshot missed a tile, still read the live block
-            // entity for copy. Losing NBT here is worse than a stale history entry.
-            BlockEntity live = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
-            if (live != null) {
-                return FabricAdapter.adapt(live);
-            }
+            // Snapshot mode must not touch the live chunk: history/copy may run on
+            // the queue thread while the server thread is mutating it. A missing
+            // tile is returned without NBT rather than reading a live BlockEntity.
             return getBlock(x, y, z).toBaseBlock();
         }
         BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
@@ -558,6 +555,7 @@ public final class FabricChunkGet extends CharGetBlocks {
             return;
         }
         var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
+        Map<LinCompoundTag, net.minecraft.nbt.CompoundTag> nativeTags = new java.util.HashMap<>();
         for (PendingTile pending : tiles) {
             BlockEntity blockEntity = level.getBlockEntity(pending.pos());
             if (blockEntity == null) {
@@ -568,7 +566,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 log.warn("[FAWE-TILE] {} 无 BE 可加载（目标方块缺失？）", pending.pos());
                 continue;
             }
-            var nativeTag = NBTConverter.toNative(pending.tag().linTag());
+            var nativeTag = nativeTags.computeIfAbsent(
+                    pending.tag().linTag(), NBTConverter::toNative);
             // Collector records what loadWithComponents dropped and why (DISCARDING is silent)
             var problems = new ProblemReporter.Collector();
             blockEntity.loadWithComponents(TagValueInput.create(
@@ -807,22 +806,59 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     private Map<BlockVector3, FaweCompoundTag> captureTiles() {
+        net.minecraft.server.MinecraftServer server = chunk.getLevel().getServer();
+        if (server == null) {
+            return Collections.emptyMap();
+        }
+        // LevelChunk and its BlockEntity map are server-thread state. FAWE calls
+        // setCreateCopy() from its blocking executor, so hop to the server thread
+        // and wait for the snapshot instead of reading live state off-thread.
+        if (server.isSameThread()) {
+            return captureTilesNow();
+        }
+        CompletableFuture<Map<BlockVector3, FaweCompoundTag>> result = new CompletableFuture<>();
+        server.execute(() -> {
+            try {
+                result.complete(captureTilesNow());
+            } catch (Throwable t) {
+                result.completeExceptionally(t);
+            }
+        });
+        try {
+            return result.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().warn(
+                    "[FAWE-TILE] timed out capturing tile snapshot for chunk {}", chunk.getPos(), e);
+        }
+        return Collections.emptyMap();
+    }
+
+    private Map<BlockVector3, FaweCompoundTag> captureTilesNow() {
         Map<BlockVector3, FaweCompoundTag> snapshot = new java.util.HashMap<>();
+        Map<net.minecraft.nbt.CompoundTag, FaweCompoundTag> sharedTags = new java.util.HashMap<>();
         for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
             BlockPos pos = entry.getKey();
             snapshot.put(
                     BlockVector3.at(pos.getX(), pos.getY(), pos.getZ()),
-                    toFaweTag(entry.getValue()));
+                    toFaweTag(entry.getValue(), sharedTags));
         }
         return Map.copyOf(snapshot);
     }
 
-    private FaweCompoundTag toFaweTag(BlockEntity blockEntity) {
+    private FaweCompoundTag toFaweTag(
+            BlockEntity blockEntity,
+            Map<net.minecraft.nbt.CompoundTag, FaweCompoundTag> sharedTags
+    ) {
         TagValueOutput output = TagValueOutput.createWithContext(
                 ProblemReporter.DISCARDING, chunk.getLevel().registryAccess());
         blockEntity.saveWithId(output);
         net.minecraft.nbt.CompoundTag nativeTag = output.buildResult();
-        return FaweCompoundTag.of((LinCompoundTag) NBTConverter.fromNative(nativeTag));
+        // Signs/chests often share identical NBT. Reuse one immutable tag object
+        // instead of allocating and retaining one copy per tile position.
+        return sharedTags.computeIfAbsent(nativeTag, tag ->
+                FaweCompoundTag.of((LinCompoundTag) NBTConverter.fromNative(tag)));
     }
 
     private Map<UUID, FaweCompoundTag> captureEntities() {
