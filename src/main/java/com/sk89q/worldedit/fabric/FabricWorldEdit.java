@@ -478,6 +478,7 @@ public class FabricWorldEdit implements ModInitializer {
     private void onStopServer(MinecraftServer minecraftServer) {
         WorldEdit worldEdit = WorldEdit.getInstance();
         worldEdit.getSessionManager().unload();
+        com.sk89q.worldedit.fabric.internal.NbtInterner.clear();
         WorldEdit.getInstance().getEventBus().post(new PlatformUnreadyEvent(platform));
         if (Fawe.instance() != null) {
             Fawe.instance().onDisable();

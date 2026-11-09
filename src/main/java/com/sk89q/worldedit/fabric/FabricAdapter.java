@@ -202,7 +202,7 @@ public final class FabricAdapter {
         // Convert eagerly: a LazyReference evaluated later on the queue thread
         // returned null for some tiles (copper chests, signs).
         try {
-            var linTag = NBTConverter.fromNative(savedNative);
+            var linTag = com.sk89q.worldedit.fabric.internal.NbtInterner.internLin(savedNative);
             return worldEdit.toBaseBlock(LazyReference.computed(linTag));
         } catch (Throwable t) {
             com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().error(

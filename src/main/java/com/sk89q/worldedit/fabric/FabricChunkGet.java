@@ -837,28 +837,22 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     private Map<BlockVector3, FaweCompoundTag> captureTilesNow() {
         Map<BlockVector3, FaweCompoundTag> snapshot = new java.util.HashMap<>();
-        Map<net.minecraft.nbt.CompoundTag, FaweCompoundTag> sharedTags = new java.util.HashMap<>();
         for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
             BlockPos pos = entry.getKey();
             snapshot.put(
                     BlockVector3.at(pos.getX(), pos.getY(), pos.getZ()),
-                    toFaweTag(entry.getValue(), sharedTags));
+                    toFaweTag(entry.getValue()));
         }
         return Map.copyOf(snapshot);
     }
 
-    private FaweCompoundTag toFaweTag(
-            BlockEntity blockEntity,
-            Map<net.minecraft.nbt.CompoundTag, FaweCompoundTag> sharedTags
-    ) {
+    private FaweCompoundTag toFaweTag(BlockEntity blockEntity) {
         TagValueOutput output = TagValueOutput.createWithContext(
                 ProblemReporter.DISCARDING, chunk.getLevel().registryAccess());
         blockEntity.saveWithId(output);
-        net.minecraft.nbt.CompoundTag nativeTag = output.buildResult();
-        // Signs/chests often share identical NBT. Reuse one immutable tag object
-        // instead of allocating and retaining one copy per tile position.
-        return sharedTags.computeIfAbsent(nativeTag, tag ->
-                FaweCompoundTag.of((LinCompoundTag) NBTConverter.fromNative(tag)));
+        // Copy/paste and history see many identical signs/chests. Share the
+        // immutable NBT object through the bounded process-wide interner.
+        return com.sk89q.worldedit.fabric.internal.NbtInterner.internFawe(output.buildResult());
     }
 
     private Map<UUID, FaweCompoundTag> captureEntities() {
