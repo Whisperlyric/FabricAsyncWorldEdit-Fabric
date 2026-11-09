@@ -455,6 +455,8 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     private void onStartingServer(MinecraftServer minecraftServer) {
+        // Drop any deferred work left by an earlier world/server in this JVM.
+        com.sk89q.worldedit.fabric.internal.FabricPendingApplies.clear();
         final Path delChunks = workingDir.resolve(DELCHUNKS_FILE_NAME);
         if (Files.exists(delChunks)) {
             ChunkDeleter.runFromFile(delChunks, true);
@@ -480,6 +482,11 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     private void onStopServer(MinecraftServer minecraftServer) {
+        // Flush deferred chunk writes before anything tears the world down. If this
+        // event did not run on the server thread, keep the queue rather than
+        // pretending the edits were applied; onStartingServer drops leftovers in
+        // the next world.
+        int pendingApplies = com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainCompletely(minecraftServer);
         WorldEdit worldEdit = WorldEdit.getInstance();
         worldEdit.getSessionManager().unload();
         com.sk89q.worldedit.fabric.internal.NbtInterner.clear();
@@ -487,6 +494,9 @@ public class FabricWorldEdit implements ModInitializer {
         WorldEdit.getInstance().getEventBus().post(new PlatformUnreadyEvent(platform));
         if (Fawe.instance() != null) {
             Fawe.instance().onDisable();
+        }
+        if (pendingApplies == 0) {
+            com.sk89q.worldedit.fabric.internal.FabricPendingApplies.clear();
         }
     }
 
