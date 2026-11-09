@@ -48,6 +48,7 @@ import com.sk89q.worldedit.internal.Constants;
 import com.sk89q.worldedit.math.BlockVector2;
 import com.sk89q.worldedit.math.BlockVector3;
 import com.sk89q.worldedit.math.Vector3;
+import com.sk89q.worldedit.regions.CuboidRegion;
 import com.sk89q.worldedit.regions.Region;
 import com.sk89q.worldedit.util.Direction;
 import com.sk89q.worldedit.util.Location;
@@ -55,6 +56,7 @@ import com.sk89q.worldedit.util.SideEffect;
 import com.sk89q.worldedit.util.SideEffectSet;
 import com.sk89q.worldedit.util.TreeGenerator.TreeType;
 import com.sk89q.worldedit.util.concurrency.LazyReference;
+import com.sk89q.worldedit.util.io.file.SafeFiles;
 import com.sk89q.worldedit.world.AbstractWorld;
 import com.sk89q.worldedit.world.RegenOptions;
 import com.sk89q.worldedit.world.biome.BiomeType;
@@ -73,10 +75,12 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.Util;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -98,7 +102,9 @@ import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelData;
+import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraft.world.level.saveddata.WeatherData;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -107,13 +113,16 @@ import net.minecraft.world.phys.BlockHitResult;
 import org.enginehub.linbus.tree.LinCompoundTag;
 
 import java.lang.ref.WeakReference;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import javax.annotation.Nullable;
 
@@ -330,8 +339,77 @@ public class FabricWorld extends AbstractWorld {
         return true;
     }
 
-    private void doRegen(Region region, Extent extent, RegenOptions options) {
-        throw new UnsupportedOperationException("Regen is not ported to 26.x yet");
+    /**
+     * Generates the selection in a throwaway {@link ServerLevel} built over the same
+     * dimension type and generator (and therefore the same seed), then copies the
+     * result back block by block.
+     *
+     * <p>{@code //regen <seed>} is not honoured yet: the generator instance carries
+     * the world seed and rebuilding it is a separate port.</p>
+     */
+    private void doRegen(Region region, Extent extent, RegenOptions options) throws Exception {
+        ServerLevel originalWorld = (ServerLevel) getWorld();
+        Path tempDir = Files.createTempDirectory("WorldEditWorldGen");
+        try {
+            LevelStorageSource storage = LevelStorageSource.createDefault(tempDir);
+            try (LevelStorageSource.LevelStorageAccess session = storage.createAccess("WorldEditTempGen")) {
+                ServerLevelData levelData = (ServerLevelData) originalWorld.getLevelData();
+                LevelStem stem = new LevelStem(
+                        originalWorld.dimensionTypeRegistration(),
+                        originalWorld.getChunkSource().getGenerator()
+                );
+                try (ServerLevel generatedWorld = new ServerLevel(
+                        originalWorld.getServer(),
+                        Util.backgroundExecutor(),
+                        session,
+                        levelData,
+                        originalWorld.dimension(),
+                        stem,
+                        originalWorld.isDebug(),
+                        originalWorld.getSeed(),
+                        ImmutableList.of(),
+                        false
+                )) {
+                    ServerChunkCache chunkSource = generatedWorld.getChunkSource();
+                    // One chunk of margin: features of the border chunks reach into the
+                    // selection and would be truncated without the neighbour.
+                    CuboidRegion preGen = new CuboidRegion(
+                            region.getMinimumPoint().subtract(16, 0, 16),
+                            region.getMaximumPoint().add(16, 0, 16)
+                    );
+                    List<CompletableFuture<ChunkResult<ChunkAccess>>> loads = new ArrayList<>();
+                    for (BlockVector2 chunk : preGen.getChunks()) {
+                        loads.add(chunkSource.getChunkFuture(chunk.x(), chunk.z(), ChunkStatus.FEATURES, true));
+                    }
+                    // We are on the server thread: the futures only complete while the
+                    // chunk system keeps being polled.
+                    while (!allChunksLoaded(loads)) {
+                        if (!chunkSource.pollTask()) {
+                            Thread.yield();
+                        }
+                    }
+
+                    FabricWorld generated = new FabricWorld(generatedWorld);
+                    for (BlockVector3 position : region) {
+                        extent.setBlock(position, generated.getFullBlock(position));
+                        if (options.shouldRegenBiomes()) {
+                            extent.setBiome(position, generated.getBiome(position));
+                        }
+                    }
+                }
+            }
+        } finally {
+            SafeFiles.tryHardToDeleteDir(tempDir);
+        }
+    }
+
+    private static boolean allChunksLoaded(List<CompletableFuture<ChunkResult<ChunkAccess>>> loads) {
+        for (CompletableFuture<ChunkResult<ChunkAccess>> load : loads) {
+            if (!load.isDone()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
