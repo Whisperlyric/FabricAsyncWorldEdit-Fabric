@@ -65,9 +65,16 @@ import java.util.concurrent.CompletableFuture;
 /**
  * FAWE IChunkGet backed directly by a Fabric {@link LevelChunk}.
  *
- * <p>Reads are direct; writes are applied in {@link #call}. The queue still
- * runs on the server thread, so {@link LevelChunk} access is safe for the
- * current synchronous path.</p>
+ * <p>FAWE calls this from its queue threads. Threading rules:</p>
+ * <ul>
+ *   <li>Block and biome data are read from the section containers directly, as the
+ *   other FAWE platforms do.</li>
+ *   <li>Block entities and entities are server-thread state: they are only ever
+ *   captured on the server thread ({@link #onServerThread}), as the pre-edit
+ *   snapshot or as a read capture cached for this get.</li>
+ *   <li>Writes are recorded in {@link #call} and applied on the server thread via
+ *   {@code FabricPendingApplies}.</li>
+ * </ul>
  */
 public final class FabricChunkGet extends CharGetBlocks {
     private final LevelChunk chunk;
@@ -83,6 +90,16 @@ public final class FabricChunkGet extends CharGetBlocks {
     /** Entities at capture time, keyed by UUID. */
     private Map<UUID, FaweCompoundTag> snapshotEntities;
     private boolean createCopy;
+    /**
+     * Block entities and entities for a get without a pre-edit snapshot (a plain
+     * //copy, for instance): captured once on the server thread on first use and
+     * reused for this get's lifetime, which is one queue, i.e. one command.
+     */
+    private volatile Map<BlockVector3, FaweCompoundTag> liveTileCapture;
+    private volatile Map<UUID, FaweCompoundTag> liveEntityCapture;
+
+    private record ServerCapture(@Nullable Map<BlockVector3, FaweCompoundTag> tiles,
+                                 @Nullable Map<UUID, FaweCompoundTag> entities) {}
 
     /**
      * {@code nmsState} is converted during collection on the FJ worker threads, so the
@@ -149,8 +166,9 @@ public final class FabricChunkGet extends CharGetBlocks {
     @Override
     public char[] loadIfPresent(int layer) {
         if (snapshotBlocks != null) {
-            char[] snapshot = copySection(layer);
-            return snapshot != null ? snapshot : super.load(layer);
+            // In snapshot mode a null section means "air at capture time", so it must
+            // not fall through to the live chunk (that would read post-edit state).
+            return copySection(layer);
         }
         return super.loadIfPresent(layer);
     }
@@ -184,27 +202,17 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public BaseBlock getFullBlock(int x, int y, int z) {
-        if (!tileOperationsEnabled()) {
-            return getBlock(x, y, z).toBaseBlock();
+        BlockState state = getBlock(x, y, z);
+        if (!tileOperationsEnabled() || !FabricAdapter.adapt(state).hasBlockEntity()) {
+            // Most blocks carry no NBT; answering them never leaves this thread.
+            return state.toBaseBlock();
         }
-        BlockPos pos = new BlockPos(baseX() + x, y, baseZ() + z);
-        if (snapshotBlocks != null) {
-            if (snapshotTiles != null) {
-                FaweCompoundTag tag = snapshotTiles.get(BlockVector3.at(baseX() + x, y, baseZ() + z));
-                if (tag != null) {
-                    return getBlock(x, y, z).toBaseBlock(LazyReference.from(tag::linTag));
-                }
-            }
-            // Snapshot mode must not touch the live chunk: history/copy may run on
-            // the queue thread while the server thread is mutating it. A missing
-            // tile is returned without NBT rather than reading a live BlockEntity.
-            return getBlock(x, y, z).toBaseBlock();
-        }
-        BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
-        if (blockEntity != null) {
-            return FabricAdapter.adapt(blockEntity);
-        }
-        return getBlock(x, y, z).toBaseBlock();
+        // Tile NBT always comes from a capture taken on the server thread: the pre-edit
+        // snapshot when there is one, otherwise a read capture cached for this get.
+        // Reading the live BlockEntity here would serialise server state off-thread, and
+        // EntityCreationType.IMMEDIATE would even create and register missing ones.
+        FaweCompoundTag tag = readTiles().get(BlockVector3.at(baseX() + x, y, baseZ() + z));
+        return tag != null ? state.toBaseBlock(LazyReference.from(tag::linTag)) : state.toBaseBlock();
     }
 
     @Override
@@ -561,7 +569,6 @@ public final class FabricChunkGet extends CharGetBlocks {
             return;
         }
         var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
-        Map<LinCompoundTag, net.minecraft.nbt.CompoundTag> nativeTags = new java.util.HashMap<>();
         for (PendingTile pending : tiles) {
             BlockEntity blockEntity = level.getBlockEntity(pending.pos());
             if (blockEntity == null) {
@@ -572,8 +579,10 @@ public final class FabricChunkGet extends CharGetBlocks {
                 log.warn("[FAWE-TILE] {} 无 BE 可加载（目标方块缺失？）", pending.pos());
                 continue;
             }
-            var nativeTag = nativeTags.computeIfAbsent(
-                    pending.tag().linTag(), NBTConverter::toNative);
+            // A fresh native tag per block entity: CompoundTag is mutable, and a block
+            // entity (modded ones especially) may keep sub-tags of its input, so one
+            // shared instance would alias state between every tile pasted from it.
+            var nativeTag = NBTConverter.toNative(pending.tag().linTag());
             // Collector records what loadWithComponents dropped and why (DISCARDING is silent)
             var problems = new ProblemReporter.Collector();
             blockEntity.loadWithComponents(TagValueInput.create(
@@ -650,26 +659,23 @@ public final class FabricChunkGet extends CharGetBlocks {
         if (uuid == null) {
             return null;
         }
-        if (snapshotEntities != null) {
-            return snapshotEntities.get(uuid);
-        }
-        var nmsEntity = chunk.getLevel().getEntity(uuid);
-        if (nmsEntity == null || !inChunk(nmsEntity)) {
-            return null;
-        }
-        var state = new FabricEntity(nmsEntity).getState();
-        return state == null ? null : FaweCompoundTag.of(state.getNbt());
+        return readEntities().get(uuid);
     }
 
     @Override
     public Set<Entity> getFullEntities() {
+        // The entity section storage is server-thread state, so the chunk's entities
+        // are collected there. The wrappers stay live because callers may remove()
+        // them (//cut -e); FabricEntity.getState() on them is the caller's concern.
+        List<net.minecraft.world.entity.Entity> nmsEntities = onServerThread("entity list", this::chunkEntities);
         Set<Entity> result = new HashSet<>();
-        for (var nmsEntity : chunkEntities()) {
+        for (var nmsEntity : nmsEntities) {
             result.add(new FabricEntity(nmsEntity));
         }
         return Collections.unmodifiableSet(result);
     }
 
+    /** Server thread only. */
     private List<net.minecraft.world.entity.Entity> chunkEntities() {
         AABB box = new AABB(
                 baseX(), chunk.getMinY(), baseZ(),
@@ -697,20 +703,28 @@ public final class FabricChunkGet extends CharGetBlocks {
             if (snapshotBlocks == null) {
                 snapshotBlocks = captureBlocks();
             }
-            // Clipboard reads also use this snapshot. The history toggles must
-            // not decide what copy/paste can see, or //copy silently loses tiles.
-            if (tileOperationsEnabled()) {
-                if (snapshotTiles == null) {
-                    snapshotTiles = captureTiles();
-                }
-            } else {
-                snapshotTiles = Collections.emptyMap();
-            }
             if (snapshotBiomes == null) {
                 snapshotBiomes = captureBiomes();
             }
-            if (snapshotEntities == null) {
-                snapshotEntities = captureEntities();
+            // Clipboard reads also use this snapshot. The history toggles must
+            // not decide what copy/paste can see, or //copy silently loses tiles.
+            if (!tileOperationsEnabled()) {
+                snapshotTiles = Collections.emptyMap();
+            }
+            boolean needTiles = snapshotTiles == null;
+            boolean needEntities = snapshotEntities == null;
+            if (needTiles || needEntities) {
+                // Block entities and entities are server-thread state: capture both in
+                // one hop instead of serialising entities on FAWE's queue thread.
+                ServerCapture capture = onServerThread("pre-edit snapshot", () -> new ServerCapture(
+                        needTiles ? captureTilesNow() : null,
+                        needEntities ? captureEntitiesNow() : null));
+                if (needTiles) {
+                    snapshotTiles = capture.tiles();
+                }
+                if (needEntities) {
+                    snapshotEntities = capture.entities();
+                }
             }
         }
         return 0;
@@ -755,8 +769,12 @@ public final class FabricChunkGet extends CharGetBlocks {
             // setCreateCopy(true) before applying the chunk.
             snapshotBlocks = captureBlocks();
             snapshotBiomes = captureBiomes();
-            snapshotTiles = tileOperationsEnabled() ? captureTiles() : Collections.emptyMap();
-            snapshotEntities = captureEntities();
+            boolean tiles = tileOperationsEnabled();
+            ServerCapture capture = onServerThread("pre-edit snapshot", () -> new ServerCapture(
+                    tiles ? captureTilesNow() : Collections.emptyMap(),
+                    captureEntitiesNow()));
+            snapshotTiles = capture.tiles();
+            snapshotEntities = capture.entities();
         }
         return new FabricChunkGet(chunk, snapshotBlocks, snapshotBiomes, snapshotTiles, snapshotEntities);
     }
@@ -811,21 +829,25 @@ public final class FabricChunkGet extends CharGetBlocks {
         return snapshot;
     }
 
-    private Map<BlockVector3, FaweCompoundTag> captureTiles() {
+    /**
+     * Runs {@code task} on the server thread and waits for it. LevelChunk's block
+     * entity map and the entity sections are server-thread state, and FAWE reaches
+     * this class from its queue threads, so captures hop instead of reading live
+     * state off-thread.
+     *
+     * <p>A capture that cannot complete fails the operation. Returning an empty
+     * result instead would silently drop every tile and entity from copy, paste and
+     * history (empty chests on paste, containers not restored on undo).</p>
+     */
+    private <T> T onServerThread(String what, java.util.function.Supplier<T> task) {
         net.minecraft.server.MinecraftServer server = chunk.getLevel().getServer();
-        if (server == null) {
-            return Collections.emptyMap();
+        if (server == null || server.isSameThread()) {
+            return task.get();
         }
-        // LevelChunk and its BlockEntity map are server-thread state. FAWE calls
-        // setCreateCopy() from its blocking executor, so hop to the server thread
-        // and wait for the snapshot instead of reading live state off-thread.
-        if (server.isSameThread()) {
-            return captureTilesNow();
-        }
-        CompletableFuture<Map<BlockVector3, FaweCompoundTag>> result = new CompletableFuture<>();
+        CompletableFuture<T> result = new CompletableFuture<>();
         server.execute(() -> {
             try {
-                result.complete(captureTilesNow());
+                result.complete(task.get());
             } catch (Throwable t) {
                 result.completeExceptionally(t);
             }
@@ -834,20 +856,57 @@ public final class FabricChunkGet extends CharGetBlocks {
             return result.get(5, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().warn(
-                    "[FAWE-TILE] timed out capturing tile snapshot for chunk {}", chunk.getPos(), e);
+            throw new IllegalStateException(
+                    "Interrupted while capturing " + what + " for chunk " + chunk.getPos(), e);
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(
+                    "Failed to capture " + what + " for chunk " + chunk.getPos()
+                    + ": the server thread stayed busy for over 5s", e);
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException(
+                    "Failed to capture " + what + " for chunk " + chunk.getPos(), e.getCause());
         }
-        return Collections.emptyMap();
     }
 
+    /** Tiles to answer reads with: the pre-edit snapshot if any, else a cached capture. */
+    private Map<BlockVector3, FaweCompoundTag> readTiles() {
+        Map<BlockVector3, FaweCompoundTag> tiles = snapshotTiles;
+        if (tiles != null) {
+            return tiles;
+        }
+        tiles = liveTileCapture;
+        if (tiles == null) {
+            // Two threads may race to capture; both results are equivalent.
+            tiles = onServerThread("block entities", this::captureTilesNow);
+            liveTileCapture = tiles;
+        }
+        return tiles;
+    }
+
+    /** Entities to answer reads with: the pre-edit snapshot if any, else a cached capture. */
+    private Map<UUID, FaweCompoundTag> readEntities() {
+        Map<UUID, FaweCompoundTag> entities = snapshotEntities;
+        if (entities != null) {
+            return entities;
+        }
+        entities = liveEntityCapture;
+        if (entities == null) {
+            entities = onServerThread("entities", this::captureEntitiesNow);
+            liveEntityCapture = entities;
+        }
+        return entities;
+    }
+
+    /** Server thread only. */
     private Map<BlockVector3, FaweCompoundTag> captureTilesNow() {
         Map<BlockVector3, FaweCompoundTag> snapshot = new java.util.HashMap<>();
-        for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
-            BlockPos pos = entry.getKey();
-            snapshot.put(
-                    BlockVector3.at(pos.getX(), pos.getY(), pos.getZ()),
-                    toFaweTag(entry.getValue()));
+        // getBlockEntitiesPos() is a copy that also covers block entities still pending
+        // promotion after a chunk load; IMMEDIATE creates those, which is only safe here.
+        for (BlockPos pos : chunk.getBlockEntitiesPos()) {
+            BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
+            if (blockEntity != null) {
+                snapshot.put(BlockVector3.at(pos.getX(), pos.getY(), pos.getZ()), toFaweTag(blockEntity));
+            }
         }
         return Map.copyOf(snapshot);
     }
@@ -861,7 +920,8 @@ public final class FabricChunkGet extends CharGetBlocks {
         return com.sk89q.worldedit.fabric.internal.NbtInterner.internFawe(output.buildResult());
     }
 
-    private Map<UUID, FaweCompoundTag> captureEntities() {
+    /** Server thread only. */
+    private Map<UUID, FaweCompoundTag> captureEntitiesNow() {
         Map<UUID, FaweCompoundTag> snapshot = new java.util.HashMap<>();
         for (var nmsEntity : chunkEntities()) {
             var state = new FabricEntity(nmsEntity).getState();
@@ -920,10 +980,8 @@ public final class FabricChunkGet extends CharGetBlocks {
         if (!tileOperationsEnabled()) {
             return Collections.emptyMap();
         }
-        if (snapshotTiles != null) {
-            return snapshotTiles;
-        }
-        return captureTiles();
+        // Cached: tile(x, y, z) goes through here once per lookup.
+        return readTiles();
     }
 
     @Override
@@ -936,17 +994,7 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public Collection<FaweCompoundTag> entities() {
-        if (snapshotEntities != null) {
-            return snapshotEntities.values();
-        }
-        List<FaweCompoundTag> result = new ArrayList<>();
-        for (var nmsEntity : chunkEntities()) {
-            var state = new FabricEntity(nmsEntity).getState();
-            if (state != null) {
-                result.add(FaweCompoundTag.of(state.getNbt()));
-            }
-        }
-        return result;
+        return readEntities().values();
     }
 
     @Override
