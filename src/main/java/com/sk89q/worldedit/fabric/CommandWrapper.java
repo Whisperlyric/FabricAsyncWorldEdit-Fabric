@@ -64,11 +64,11 @@ public final class CommandWrapper {
         aliases.add(command.getName()).addAll(command.getAliases());
 
         Command<CommandSourceStack> commandRunner = ctx -> {
-            // FAWE applies chunk writes on the server thread and returns before they
-            // land. Finish them here so a command never reads the pre-edit chunk: two
-            // commands in one tick (//set 0 then //stack 2) otherwise stack the blocks
-            // //set just replaced. This covers every write-then-read pair, not just
-            // //stack (//copy, //schem save, //replace, //line, ... read the world too).
+            // FAWE defers chunk writes to the server thread. Drain what fits in the
+            // command budget here so a command issued right after another one (//set 0
+            // then //stack 2) reads the applied chunk instead of the blocks //set just
+            // replaced. Budget-bound: anything beyond it still applies via the tick
+            // handler, so the very tail of a huge backlog can remain briefly stale.
             com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainAll();
             String input = ctx.getInput();
             if (!input.startsWith("/")) {
