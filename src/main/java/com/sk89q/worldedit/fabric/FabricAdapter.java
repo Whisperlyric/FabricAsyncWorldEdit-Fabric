@@ -199,14 +199,14 @@ public final class FabricAdapter {
         var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, registries);
         blockEntity.saveWithId(tagValueOutput);
         net.minecraft.nbt.CompoundTag savedNative = tagValueOutput.buildResult();
-        // convert eagerly: a LazyReference evaluated later on the queue thread returned
-        // null for some tiles (copper chests, signs), so setTile was skipped
+        // Convert eagerly: a LazyReference evaluated later on the queue thread
+        // returned null for some tiles (copper chests, signs).
         try {
             var linTag = NBTConverter.fromNative(savedNative);
             return worldEdit.toBaseBlock(LazyReference.computed(linTag));
         } catch (Throwable t) {
             com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().error(
-                "[FAWE-ADAPT] lin转换失败 pos={}", blockEntity.getBlockPos(), t);
+                "Failed to convert block entity NBT at {}", blockEntity.getBlockPos(), t);
             return worldEdit.toBaseBlock();
         }
     }
