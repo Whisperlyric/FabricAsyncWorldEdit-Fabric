@@ -40,6 +40,7 @@ import com.sk89q.worldedit.entity.Player;
 import com.sk89q.worldedit.extent.Extent;
 import com.sk89q.worldedit.fabric.internal.ExtendedMinecraftServer;
 import com.sk89q.worldedit.fabric.internal.FabricEntity;
+import com.sk89q.worldedit.fabric.internal.FabricServerLevelDelegateProxy;
 import com.sk89q.worldedit.fabric.internal.FabricWorldNativeAccess;
 import com.sk89q.worldedit.fabric.internal.NBTConverter;
 import com.sk89q.worldedit.function.mask.AbstractExtentMask;
@@ -72,6 +73,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.data.worldgen.features.EndFeatures;
+import net.minecraft.data.worldgen.features.TreeFeatures;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -93,8 +96,6 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -416,84 +417,129 @@ public class FabricWorld extends AbstractWorld {
     public boolean generateTree(com.sk89q.worldedit.world.generation.TreeType type,
                                 EditSession editSession,
                                 BlockVector3 position) throws MaxChangedBlocksException {
-        return false;
+        // 26.x addresses trees by configured-feature id (minecraft:oak, ...), which is
+        // exactly what the keyed tree type carries. This is the overload the forest
+        // brush and //tree use.
+        return placeConfiguredFeature(type.id(), editSession, position);
     }
 
     @Override
     public boolean generateTree(TreeType type, EditSession editSession, BlockVector3 position) throws MaxChangedBlocksException {
-        if (!(getWorld() instanceof ServerLevel level)) {
+        String feature = treeFeature(type);
+        if (feature == null) {
             return false;
         }
-        net.minecraft.world.level.block.state.BlockState sapling = saplingFor(type, level.getRandom());
-        if (sapling == null) {
-            return false;
-        }
-        BlockPos pos = new BlockPos(position.x(), position.y(), position.z());
-        net.minecraft.world.level.block.state.BlockState old = level.getBlockState(pos);
-        if (!level.setBlock(pos, sapling, 3)) {
-            return false;
-        }
-        //#if MC >= 260300
-        //$$ if (!(sapling.getBlock() instanceof BonemealableBlock grower)
-        //$$         || !grower.isValidBonemealTarget(level, pos, sapling, net.minecraft.world.level.block.BonemealSource.INTERACTION)) {
-        //#else
-        if (!(sapling.getBlock() instanceof BonemealableBlock grower)
-                || !grower.isValidBonemealTarget(level, pos, sapling)) {
-        //#endif
-            level.setBlock(pos, old, 3);
-            return false;
-        }
-        //#if MC >= 260300
-        //$$ grower.performBonemeal(level, level.getRandom(), pos, sapling, net.minecraft.world.level.block.BonemealSource.INTERACTION);
-        //#else
-        grower.performBonemeal(level, level.getRandom(), pos, sapling);
-        //#endif
-        if (level.getBlockState(pos).getBlock() == sapling.getBlock()) {
-            level.setBlock(pos, old, 3);
-            return false;
-        }
-        return true;
+        // Chorus plants have to grow from the block above the chosen position.
+        BlockVector3 origin = type == TreeType.CHORUS_PLANT ? position.add(0, 1, 0) : position;
+        return placeConfiguredFeature(feature, editSession, origin);
     }
 
-    private static net.minecraft.world.level.block.state.BlockState saplingFor(TreeType type, RandomSource random) {
+    /**
+     * Places a configured feature through the {@link FabricServerLevelDelegateProxy},
+     * so every {@code setBlock} the feature performs lands in the {@link EditSession}
+     * (and its history) instead of the live world.
+     *
+     * <p>26.3 folded the configured-feature registry into {@code Registries.FEATURE},
+     * but both {@code ConfiguredFeature} and {@code Feature} expose the same
+     * {@code place(WorldGenLevel, ChunkGenerator, RandomSource, BlockPos)} shape, so
+     * only the registry lookup differs.</p>
+     */
+    private boolean placeConfiguredFeature(String id, EditSession editSession, BlockVector3 position)
+            throws MaxChangedBlocksException {
+        Identifier key = Identifier.tryParse(id);
+        if (key == null || !(getWorld() instanceof ServerLevel level)) {
+            return false;
+        }
+        var feature = level.registryAccess()
+                //#if MC >= 260300
+                //$$ .lookupOrThrow(Registries.FEATURE)
+                //#else
+                .lookupOrThrow(Registries.CONFIGURED_FEATURE)
+                //#endif
+                .getValue(key);
+        if (feature == null) {
+            return false;
+        }
+        try (FabricServerLevelDelegateProxy.LevelAndProxy proxy =
+                     FabricServerLevelDelegateProxy.newInstance(editSession, level)) {
+            return feature.place(
+                    proxy.level(),
+                    level.getChunkSource().getGenerator(),
+                    random,
+                    FabricAdapter.toBlockPos(position)
+            );
+        }
+    }
+
+    /**
+     * Maps WorldEdit's legacy tree types onto the vanilla tree features. The feature
+     * generator is deterministic, needs no sapling or bonemeal, and honours the tree's
+     * own space requirements.
+     */
+    @Nullable
+    private static String treeFeature(TreeType type) {
         return switch (type) {
-            case TREE, BIG_TREE, SWAMP -> Blocks.OAK_SAPLING.defaultBlockState();
-            case REDWOOD, TALL_REDWOOD, MEGA_REDWOOD, RANDOM_REDWOOD, PINE -> Blocks.SPRUCE_SAPLING.defaultBlockState();
-            case BIRCH, TALL_BIRCH, RANDOM_BIRCH -> Blocks.BIRCH_SAPLING.defaultBlockState();
-            case JUNGLE, SMALL_JUNGLE, SHORT_JUNGLE, RANDOM_JUNGLE, JUNGLE_BUSH -> Blocks.JUNGLE_SAPLING.defaultBlockState();
-            case ACACIA -> Blocks.ACACIA_SAPLING.defaultBlockState();
-            case DARK_OAK -> Blocks.DARK_OAK_SAPLING.defaultBlockState();
-            case AZALEA -> Blocks.AZALEA.defaultBlockState();
-            case MANGROVE, TALL_MANGROVE -> Blocks.MANGROVE_PROPAGULE.defaultBlockState();
-            case CHERRY -> Blocks.CHERRY_SAPLING.defaultBlockState();
-            case PALE_OAK, PALE_OAK_CREAKING -> Blocks.PALE_OAK_SAPLING.defaultBlockState();
-            case RED_MUSHROOM -> Blocks.RED_MUSHROOM.defaultBlockState();
-            case BROWN_MUSHROOM -> Blocks.BROWN_MUSHROOM.defaultBlockState();
-            case CRIMSON_FUNGUS -> Blocks.CRIMSON_FUNGUS.defaultBlockState();
-            case WARPED_FUNGUS -> Blocks.WARPED_FUNGUS.defaultBlockState();
-            case RANDOM_MUSHROOM -> random.nextBoolean()
-                    ? Blocks.RED_MUSHROOM.defaultBlockState()
-                    : Blocks.BROWN_MUSHROOM.defaultBlockState();
-            case RANDOM -> {
-                net.minecraft.world.level.block.state.BlockState[] choices = {
-                    Blocks.OAK_SAPLING.defaultBlockState(),
-                    Blocks.SPRUCE_SAPLING.defaultBlockState(),
-                    Blocks.BIRCH_SAPLING.defaultBlockState(),
-                    Blocks.JUNGLE_SAPLING.defaultBlockState(),
-                    Blocks.ACACIA_SAPLING.defaultBlockState(),
-                    Blocks.DARK_OAK_SAPLING.defaultBlockState(),
-                    Blocks.MANGROVE_PROPAGULE.defaultBlockState(),
-                    Blocks.CHERRY_SAPLING.defaultBlockState(),
-                    Blocks.PALE_OAK_SAPLING.defaultBlockState()
-                };
-                yield choices[random.nextInt(choices.length)];
-            }
-            case CHORUS_PLANT -> null;
+            case TREE -> featureId(TreeFeatures.OAK);
+            case BIG_TREE -> featureId(TreeFeatures.FANCY_OAK);
+            case REDWOOD -> featureId(TreeFeatures.SPRUCE);
+            case TALL_REDWOOD -> featureId(TreeFeatures.PINE);
+            case MEGA_REDWOOD -> featureId(TreeFeatures.MEGA_SPRUCE);
+            case RANDOM_REDWOOD -> pick(featureId(TreeFeatures.SPRUCE), featureId(TreeFeatures.PINE), featureId(TreeFeatures.MEGA_SPRUCE));
+            case BIRCH -> featureId(TreeFeatures.BIRCH);
+            case TALL_BIRCH -> featureId(TreeFeatures.SUPER_BIRCH_BEES_0002);
+            case RANDOM_BIRCH -> pick(featureId(TreeFeatures.BIRCH), featureId(TreeFeatures.SUPER_BIRCH_BEES_0002));
+            case JUNGLE -> featureId(TreeFeatures.MEGA_JUNGLE_TREE);
+            case SMALL_JUNGLE -> featureId(TreeFeatures.JUNGLE_TREE);
+            case SHORT_JUNGLE -> featureId(TreeFeatures.JUNGLE_TREE_NO_VINE);
+            case RANDOM_JUNGLE -> pick(
+                    featureId(TreeFeatures.JUNGLE_TREE),
+                    featureId(TreeFeatures.MEGA_JUNGLE_TREE),
+                    featureId(TreeFeatures.JUNGLE_TREE_NO_VINE)
+            );
+            case JUNGLE_BUSH -> featureId(TreeFeatures.JUNGLE_BUSH);
+            case SWAMP -> featureId(TreeFeatures.SWAMP_OAK);
+            case ACACIA -> featureId(TreeFeatures.ACACIA);
+            case AZALEA -> featureId(TreeFeatures.AZALEA_TREE);
+            case DARK_OAK -> featureId(TreeFeatures.DARK_OAK);
+            case PINE -> featureId(TreeFeatures.PINE);
+            case CHORUS_PLANT -> featureId(EndFeatures.CHORUS_PLANT);
+            case MANGROVE -> featureId(TreeFeatures.MANGROVE);
+            case TALL_MANGROVE -> featureId(TreeFeatures.TALL_MANGROVE);
+            case CHERRY -> featureId(TreeFeatures.CHERRY);
+            case PALE_OAK -> featureId(TreeFeatures.PALE_OAK);
+            case PALE_OAK_CREAKING -> featureId(TreeFeatures.PALE_OAK_CREAKING);
+            case RED_MUSHROOM -> featureId(TreeFeatures.HUGE_RED_MUSHROOM);
+            case BROWN_MUSHROOM -> featureId(TreeFeatures.HUGE_BROWN_MUSHROOM);
+            case RANDOM_MUSHROOM -> pick(
+                    featureId(TreeFeatures.HUGE_RED_MUSHROOM),
+                    featureId(TreeFeatures.HUGE_BROWN_MUSHROOM)
+            );
+            case CRIMSON_FUNGUS -> featureId(TreeFeatures.CRIMSON_FUNGUS);
+            case WARPED_FUNGUS -> featureId(TreeFeatures.WARPED_FUNGUS);
+            case RANDOM -> pick(
+                    featureId(TreeFeatures.OAK), featureId(TreeFeatures.FANCY_OAK), featureId(TreeFeatures.BIRCH),
+                    featureId(TreeFeatures.SPRUCE), featureId(TreeFeatures.JUNGLE_TREE), featureId(TreeFeatures.ACACIA),
+                    featureId(TreeFeatures.DARK_OAK), featureId(TreeFeatures.MANGROVE), featureId(TreeFeatures.CHERRY),
+                    featureId(TreeFeatures.PALE_OAK)
+            );
         };
     }
 
+    private static String featureId(ResourceKey<?> feature) {
+        return feature.identifier().toString();
+    }
+
+    private static String pick(String... features) {
+        return features[random.nextInt(features.length)];
+    }
+
+    @Override
     public boolean generateFeature(ConfiguredFeatureType type, EditSession editSession, BlockVector3 position) {
-        return false;
+        try {
+            return placeConfiguredFeature(type.id(), editSession, position);
+        } catch (MaxChangedBlocksException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     @Override
