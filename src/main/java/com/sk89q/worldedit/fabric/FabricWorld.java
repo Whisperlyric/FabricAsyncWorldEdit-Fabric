@@ -135,7 +135,6 @@ import static com.google.common.base.Preconditions.checkState;
  */
 public class FabricWorld extends AbstractWorld {
 
-    private static final RandomSource random = RandomSource.create();
 
     private static Identifier getDimensionRegistryKey(Level world) {
         return Objects.requireNonNull(world.getServer(), "server cannot be null")
@@ -420,18 +419,21 @@ public class FabricWorld extends AbstractWorld {
         // 26.x addresses trees by configured-feature id (minecraft:oak, ...), which is
         // exactly what the keyed tree type carries. This is the overload the forest
         // brush and //tree use.
-        return placeConfiguredFeature(type.id(), editSession, position);
+        return placeConfiguredFeature(type.id(), editSession, position, RandomSource.create());
     }
 
     @Override
     public boolean generateTree(TreeType type, EditSession editSession, BlockVector3 position) throws MaxChangedBlocksException {
-        String feature = treeFeature(type);
+        // One RandomSource per call: LegacyRandomSource throws a ThreadingDetector
+        // exception on concurrent use, and FAWE runs these from several queue threads.
+        RandomSource random = RandomSource.create();
+        String feature = treeFeature(type, random);
         if (feature == null) {
             return false;
         }
         // Chorus plants have to grow from the block above the chosen position.
         BlockVector3 origin = type == TreeType.CHORUS_PLANT ? position.add(0, 1, 0) : position;
-        return placeConfiguredFeature(feature, editSession, origin);
+        return placeConfiguredFeature(feature, editSession, origin, random);
     }
 
     /**
@@ -444,7 +446,8 @@ public class FabricWorld extends AbstractWorld {
      * {@code place(WorldGenLevel, ChunkGenerator, RandomSource, BlockPos)} shape, so
      * only the registry lookup differs.</p>
      */
-    private boolean placeConfiguredFeature(String id, EditSession editSession, BlockVector3 position)
+    private boolean placeConfiguredFeature(String id, EditSession editSession, BlockVector3 position,
+                                           RandomSource random)
             throws MaxChangedBlocksException {
         Identifier key = Identifier.tryParse(id);
         if (key == null || !(getWorld() instanceof ServerLevel level)) {
@@ -477,21 +480,22 @@ public class FabricWorld extends AbstractWorld {
      * own space requirements.
      */
     @Nullable
-    private static String treeFeature(TreeType type) {
+    private static String treeFeature(TreeType type, RandomSource random) {
         return switch (type) {
             case TREE -> featureId(TreeFeatures.OAK);
             case BIG_TREE -> featureId(TreeFeatures.FANCY_OAK);
             case REDWOOD -> featureId(TreeFeatures.SPRUCE);
             case TALL_REDWOOD -> featureId(TreeFeatures.PINE);
             case MEGA_REDWOOD -> featureId(TreeFeatures.MEGA_SPRUCE);
-            case RANDOM_REDWOOD -> pick(featureId(TreeFeatures.SPRUCE), featureId(TreeFeatures.PINE), featureId(TreeFeatures.MEGA_SPRUCE));
+            case RANDOM_REDWOOD -> pick(random, featureId(TreeFeatures.SPRUCE), featureId(TreeFeatures.PINE), featureId(TreeFeatures.MEGA_SPRUCE));
             case BIRCH -> featureId(TreeFeatures.BIRCH);
             case TALL_BIRCH -> featureId(TreeFeatures.SUPER_BIRCH_BEES_0002);
-            case RANDOM_BIRCH -> pick(featureId(TreeFeatures.BIRCH), featureId(TreeFeatures.SUPER_BIRCH_BEES_0002));
+            case RANDOM_BIRCH -> pick(random, featureId(TreeFeatures.BIRCH), featureId(TreeFeatures.SUPER_BIRCH_BEES_0002));
             case JUNGLE -> featureId(TreeFeatures.MEGA_JUNGLE_TREE);
             case SMALL_JUNGLE -> featureId(TreeFeatures.JUNGLE_TREE);
             case SHORT_JUNGLE -> featureId(TreeFeatures.JUNGLE_TREE_NO_VINE);
             case RANDOM_JUNGLE -> pick(
+                    random,
                     featureId(TreeFeatures.JUNGLE_TREE),
                     featureId(TreeFeatures.MEGA_JUNGLE_TREE),
                     featureId(TreeFeatures.JUNGLE_TREE_NO_VINE)
@@ -511,12 +515,14 @@ public class FabricWorld extends AbstractWorld {
             case RED_MUSHROOM -> featureId(TreeFeatures.HUGE_RED_MUSHROOM);
             case BROWN_MUSHROOM -> featureId(TreeFeatures.HUGE_BROWN_MUSHROOM);
             case RANDOM_MUSHROOM -> pick(
+                    random,
                     featureId(TreeFeatures.HUGE_RED_MUSHROOM),
                     featureId(TreeFeatures.HUGE_BROWN_MUSHROOM)
             );
             case CRIMSON_FUNGUS -> featureId(TreeFeatures.CRIMSON_FUNGUS);
             case WARPED_FUNGUS -> featureId(TreeFeatures.WARPED_FUNGUS);
             case RANDOM -> pick(
+                    random,
                     featureId(TreeFeatures.OAK), featureId(TreeFeatures.FANCY_OAK), featureId(TreeFeatures.BIRCH),
                     featureId(TreeFeatures.SPRUCE), featureId(TreeFeatures.JUNGLE_TREE), featureId(TreeFeatures.ACACIA),
                     featureId(TreeFeatures.DARK_OAK), featureId(TreeFeatures.MANGROVE), featureId(TreeFeatures.CHERRY),
@@ -529,14 +535,14 @@ public class FabricWorld extends AbstractWorld {
         return feature.identifier().toString();
     }
 
-    private static String pick(String... features) {
+    private static String pick(RandomSource random, String... features) {
         return features[random.nextInt(features.length)];
     }
 
     @Override
     public boolean generateFeature(ConfiguredFeatureType type, EditSession editSession, BlockVector3 position) {
         try {
-            return placeConfiguredFeature(type.id(), editSession, position);
+            return placeConfiguredFeature(type.id(), editSession, position, RandomSource.create());
         } catch (MaxChangedBlocksException e) {
             throw new RuntimeException(e);
         }
