@@ -20,7 +20,6 @@
 package com.sk89q.worldedit.fabric;
 
 import com.fastasyncworldedit.core.extent.processor.PlacementStateProcessor;
-import com.fastasyncworldedit.core.extent.processor.lighting.NMSRelighter;
 import com.fastasyncworldedit.core.extent.processor.lighting.RelighterFactory;
 import com.fastasyncworldedit.core.wrappers.WorldWrapper;
 import com.google.common.collect.Iterables;
@@ -33,6 +32,7 @@ import com.sk89q.worldedit.extension.platform.MultiUserPlatform;
 import com.sk89q.worldedit.extension.platform.Preference;
 import com.sk89q.worldedit.extension.platform.Watchdog;
 import com.sk89q.worldedit.fabric.internal.ExtendedChunk;
+import com.sk89q.worldedit.fabric.internal.FabricVanillaRelighter;
 import com.sk89q.worldedit.util.SideEffect;
 import com.sk89q.worldedit.extent.Extent;
 import com.sk89q.worldedit.function.mask.BlockTypeMask;
@@ -241,7 +241,21 @@ class FabricPlatform extends AbstractPlatform implements MultiUserPlatform {
 
     @Override
     public RelighterFactory getRelighterFactory() {
-        return (relightMode, world, queue) -> new NMSRelighter(queue, relightMode);
+        // Vanilla light-engine facade, accelerated by ScalableLux when installed (it
+        // mixins the engine). NMSRelighter is gone: its fix pass re-read chunks through
+        // FAWE's queue and deadlocked against the server thread. MODE=0 keeps the
+        // processor inert; the relight itself defers to FabricRelightQueue.
+        return (relightMode, world, queue) -> {
+            if (com.fastasyncworldedit.core.configuration.Settings.settings().LIGHTING.MODE == 0) {
+                return com.fastasyncworldedit.core.extent.processor.lighting.NullRelighter.INSTANCE;
+            }
+            World unwrapped = WorldWrapper.unwrap(world);
+            if (unwrapped instanceof FabricWorld fabricWorld
+                    && fabricWorld.getWorld() instanceof ServerLevel serverLevel) {
+                return new FabricVanillaRelighter(serverLevel);
+            }
+            return com.fastasyncworldedit.core.extent.processor.lighting.NullRelighter.INSTANCE;
+        };
     }
 
     @Override

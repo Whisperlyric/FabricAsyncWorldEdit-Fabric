@@ -205,6 +205,10 @@ public class FabricWorldEdit implements ModInitializer {
         // so a large //undo spreads over several ticks instead of freezing one.
         ServerTickEvents.START_SERVER_TICK.register(
                 com.sk89q.worldedit.fabric.internal.FabricPendingApplies::tick);
+        // Registered after the applies hook on purpose: deferred light rechecks must
+        // only enqueue once their chunk writes have actually landed.
+        ServerTickEvents.START_SERVER_TICK.register(
+                server -> com.sk89q.worldedit.fabric.internal.FabricRelightQueue.tick());
         CommandRegistrationCallback.EVENT.register(this::registerCommands);
         ServerLifecycleEvents.SERVER_STARTING.register(this::onStartingServer);
         ServerLifecycleEvents.SERVER_STARTED.register(this::onStartServer);
@@ -479,6 +483,7 @@ public class FabricWorldEdit implements ModInitializer {
         WorldEdit worldEdit = WorldEdit.getInstance();
         worldEdit.getSessionManager().unload();
         com.sk89q.worldedit.fabric.internal.NbtInterner.clear();
+        com.sk89q.worldedit.fabric.internal.FabricRelightQueue.clear();
         WorldEdit.getInstance().getEventBus().post(new PlatformUnreadyEvent(platform));
         if (Fawe.instance() != null) {
             Fawe.instance().onDisable();
@@ -502,13 +507,16 @@ public class FabricWorldEdit implements ModInitializer {
             }
             settings.HISTORY.USE_DATABASE = false;
             settings.REGION_RESTRICTIONS = false;
-            // NMSRelighter must stay off on Fabric: every relight getBlock resolves to
-            // ServerChunkCache.getChunk, which on the integrated server blocks the FAWE
-            // apply thread on server-thread chunk loads while the server thread itself
-            // serializes those loads — a large edit (//resize 20 on 3x1x3 was observed)
-            // wedges the keyed queue and every later FAWE/Arceon command hangs. Our
-            // writes go through native access, so vanilla already updates light itself.
-            settings.LIGHTING.MODE = 0;
+            // NMSRelighter (MODE=1/2's original relighter) must never come back: its
+            // fix pass re-read chunks through FAWE's queue, which deadlocked against
+            // the server thread (//resize 20 on 3x1x3 wedged the keyed queue). The
+            // platform relighter is now FabricVanillaRelighter — it only enqueues
+            // light rechecks on the vanilla facade (ScalableLux accelerates it when
+            // installed) — so MODE keeps its FAWE-configured value, default 1.
+            // "-Dfawe.lighting.relighter=none" restores the old hard-off behaviour.
+            if ("none".equals(System.getProperty("fawe.lighting.relighter", "vanilla"))) {
+                settings.LIGHTING.MODE = 0;
+            }
             settings.LIGHTING.ASYNC = false;
             settings.LIGHTING.DELAY_PACKET_SENDING = false;
         } catch (Exception e) {
