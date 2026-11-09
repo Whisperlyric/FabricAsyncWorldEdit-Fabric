@@ -101,6 +101,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.LevelStem;
@@ -120,6 +121,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -345,8 +347,28 @@ public class FabricWorld extends AbstractWorld {
      * result back block by block.
      *
      * <p>{@code //regen <seed>} is not honoured yet: the generator instance carries
-     * the world seed and rebuilding it is a separate port.</p>
+     * the world seed and rebuilding it is a separate port. {@code //regen -b} is not
+     * supported either ({@code getUncachedNoiseBiome} no longer exists in 26.1).</p>
+     *
+     * <p>Threading: this runs on FAWE's queue thread, which is also the thread the
+     * temporary {@link ServerLevel} (and its {@link ServerChunkCache}) is created on —
+     * the temporary level's own "main thread" is therefore this thread, and every
+     * vanilla thread assertion inside it ({@code pollTask}, {@code managedBlock} in
+     * {@code getChunkFuture}) holds. The server thread is never involved. Two objects
+     * are shared with the real world: the {@link ChunkGenerator} (stateless per chunk;
+     * used concurrently by the real level's chunk system, which vanilla never does —
+     * accepted risk) and the {@link ServerLevelData} (features-stage generation does
+     * not write it; the end dimension's dragon-fight bookkeeping in the constructor is
+     * read-only here).</p>
+     *
+     * <p>Chunk data is read at {@link ChunkStatus#FEATURES} — the stage vanilla
+     * terrain regeneration reads — directly from the section containers, instead of
+     * pushing chunks to FULL (which would run light updates and mob spawning) and
+     * instead of going through a wrapped {@code FabricWorld}, whose {@code getFullBlock}
+     * would force FULL chunks.</p>
      */
+    private static final long REGEN_TIMEOUT_MS = Long.getLong("fawe.regen.timeoutMs", 120_000L);
+
     private void doRegen(Region region, Extent extent, RegenOptions options) throws Exception {
         ServerLevel originalWorld = (ServerLevel) getWorld();
         Path tempDir = Files.createTempDirectory("WorldEditWorldGen");
@@ -377,23 +399,56 @@ public class FabricWorld extends AbstractWorld {
                             region.getMinimumPoint().subtract(16, 0, 16),
                             region.getMaximumPoint().add(16, 0, 16)
                     );
-                    List<CompletableFuture<ChunkResult<ChunkAccess>>> loads = new ArrayList<>();
+                    long deadline = System.currentTimeMillis() + REGEN_TIMEOUT_MS;
+                    Map<Long, ChunkAccess> generatedChunks = new java.util.HashMap<>();
                     for (BlockVector2 chunk : preGen.getChunks()) {
-                        loads.add(chunkSource.getChunkFuture(chunk.x(), chunk.z(), ChunkStatus.FEATURES, true));
-                    }
-                    // We are on the server thread: the futures only complete while the
-                    // chunk system keeps being polled.
-                    while (!allChunksLoaded(loads)) {
-                        if (!chunkSource.pollTask()) {
-                            Thread.yield();
+                        CompletableFuture<ChunkResult<ChunkAccess>> load =
+                                chunkSource.getChunkFuture(chunk.x(), chunk.z(), ChunkStatus.FEATURES, true);
+                        while (true) {
+                            ChunkResult<ChunkAccess> result = load.getNow(null);
+                            if (result != null) {
+                                if (!result.isSuccess()) {
+                                    throw new IllegalStateException(
+                                            "Chunk generation failed for " + chunk + ": " + result.getError());
+                                }
+                                generatedChunks.put(chunkKey(chunk.x(), chunk.z()), result.orElse(null));
+                                break;
+                            }
+                            if (System.currentTimeMillis() > deadline) {
+                                throw new IllegalStateException(
+                                        "Timed out waiting for chunk generation at " + chunk
+                                        + " (" + REGEN_TIMEOUT_MS + "ms)");
+                            }
+                            if (!chunkSource.pollTask()) {
+                                // No task ready: release the CPU instead of hot-spinning.
+                                java.util.concurrent.locks.LockSupport.parkNanos(200_000L);
+                            }
                         }
                     }
 
-                    FabricWorld generated = new FabricWorld(generatedWorld);
+                    net.minecraft.world.level.block.state.BlockState air =
+                            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+                    int minSectionY = generatedWorld.getMinY() >> 4;
                     for (BlockVector3 position : region) {
-                        extent.setBlock(position, generated.getFullBlock(position));
+                        ChunkAccess access = generatedChunks.get(
+                                chunkKey(position.x() >> 4, position.z() >> 4));
+                        if (access == null) {
+                            continue;
+                        }
+                        LevelChunkSection[] sections = access.getSections();
+                        int offset = (position.y() >> 4) - minSectionY;
+                        net.minecraft.world.level.block.state.BlockState nms = air;
+                        if (offset >= 0 && offset < sections.length && sections[offset] != null) {
+                            nms = sections[offset].getBlockState(
+                                    position.x() & 15, position.y() & 15, position.z() & 15);
+                        }
+                        // Features at FEATURES status place no block entities, so a plain
+                        // state (no NBT) is the same data vanilla //regen copies.
+                        extent.setBlock(position, FabricAdapter.adapt(nms));
                         if (options.shouldRegenBiomes()) {
-                            extent.setBiome(position, generated.getBiome(position));
+                            extent.setBiome(position, FabricAdapter.adapt(
+                                    access.getNoiseBiome(
+                                            position.x() >> 2, position.y() >> 2, position.z() >> 2).value()));
                         }
                     }
                 }
@@ -403,13 +458,8 @@ public class FabricWorld extends AbstractWorld {
         }
     }
 
-    private static boolean allChunksLoaded(List<CompletableFuture<ChunkResult<ChunkAccess>>> loads) {
-        for (CompletableFuture<ChunkResult<ChunkAccess>> load : loads) {
-            if (!load.isDone()) {
-                return false;
-            }
-        }
-        return true;
+    private static long chunkKey(int chunkX, int chunkZ) {
+        return ((long) chunkX << 32) | (chunkZ & 0xFFFFFFFFL);
     }
 
     @Override
