@@ -253,7 +253,7 @@ public class FabricWorld extends AbstractWorld {
         checkNotNull(biome);
 
         ChunkAccess chunk = getWorld().getChunk(position.x() >> 4, position.z() >> 4);
-        // Screw it, we know it's really mutable...
+        // The container is mutable although it is not declared as such.
         var biomeArray = (PalettedContainer<Holder<Biome>>) chunk.getSection(chunk.getSectionIndex(position.y())).getBiomes();
         biomeArray.getAndSetUnchecked(
             position.x() & 3, position.y() & 3, position.z() & 3,
@@ -341,34 +341,20 @@ public class FabricWorld extends AbstractWorld {
         return true;
     }
 
-    /**
-     * Generates the selection in a throwaway {@link ServerLevel} built over the same
-     * dimension type and generator (and therefore the same seed), then copies the
-     * result back block by block.
-     *
-     * <p>{@code //regen <seed>} is not honoured yet: the generator instance carries
-     * the world seed and rebuilding it is a separate port. {@code //regen -b} is not
-     * supported either ({@code getUncachedNoiseBiome} no longer exists in 26.1).</p>
-     *
-     * <p>Threading: this runs on FAWE's queue thread, which is also the thread the
-     * temporary {@link ServerLevel} (and its {@link ServerChunkCache}) is created on —
-     * the temporary level's own "main thread" is therefore this thread, and every
-     * vanilla thread assertion inside it ({@code pollTask}, {@code managedBlock} in
-     * {@code getChunkFuture}) holds. The server thread is never involved. Two objects
-     * are shared with the real world: the {@link ChunkGenerator} (stateless per chunk;
-     * used concurrently by the real level's chunk system, which vanilla never does —
-     * accepted risk) and the {@link ServerLevelData} (features-stage generation does
-     * not write it; the end dimension's dragon-fight bookkeeping in the constructor is
-     * read-only here).</p>
-     *
-     * <p>Chunk data is read at {@link ChunkStatus#FEATURES} — the stage vanilla
-     * terrain regeneration reads — directly from the section containers, instead of
-     * pushing chunks to FULL (which would run light updates and mob spawning) and
-     * instead of going through a wrapped {@code FabricWorld}, whose {@code getFullBlock}
-     * would force FULL chunks.</p>
-     */
+    /** Gives //regen up after this many milliseconds; 120 seconds by default. */
     private static final long REGEN_TIMEOUT_MS = Long.getLong("fawe.regen.timeoutMs", 120_000L);
 
+    /**
+     * Generates the selection in a temporary {@link ServerLevel} over the same
+     * dimension type and generator as the world, then copies the result back
+     * block by block. The temporary level is created and read on FAWE's queue
+     * thread, which is its main thread; the server thread is not involved. The
+     * chunk generator and the level data are shared with the real world. Chunk
+     * data is read at {@link ChunkStatus#FEATURES} directly from the section
+     * containers.
+     *
+     * <p>{@code //regen <seed>} and {@code //regen -b} are not supported.</p>
+     */
     private void doRegen(Region region, Extent extent, RegenOptions options) throws Exception {
         ServerLevel originalWorld = (ServerLevel) getWorld();
         Path tempDir = Files.createTempDirectory("WorldEditWorldGen");
@@ -393,8 +379,8 @@ public class FabricWorld extends AbstractWorld {
                         false
                 )) {
                     ServerChunkCache chunkSource = generatedWorld.getChunkSource();
-                    // One chunk of margin: features of the border chunks reach into the
-                    // selection and would be truncated without the neighbour.
+                    // One chunk of margin, so that features of the border chunks
+                    // are not cut off.
                     CuboidRegion preGen = new CuboidRegion(
                             region.getMinimumPoint().subtract(16, 0, 16),
                             region.getMaximumPoint().add(16, 0, 16)
@@ -442,8 +428,8 @@ public class FabricWorld extends AbstractWorld {
                             nms = sections[offset].getBlockState(
                                     position.x() & 15, position.y() & 15, position.z() & 15);
                         }
-                        // Features at FEATURES status place no block entities, so a plain
-                        // state (no NBT) is the same data vanilla //regen copies.
+                        // Features at this stage place no block entities, so a
+                        // plain block state is copied.
                         extent.setBlock(position, FabricAdapter.adapt(nms));
                         if (options.shouldRegenBiomes()) {
                             extent.setBiome(position, FabricAdapter.adapt(
@@ -466,16 +452,15 @@ public class FabricWorld extends AbstractWorld {
     public boolean generateTree(com.sk89q.worldedit.world.generation.TreeType type,
                                 EditSession editSession,
                                 BlockVector3 position) throws MaxChangedBlocksException {
-        // 26.x addresses trees by configured-feature id (minecraft:oak, ...), which is
-        // exactly what the keyed tree type carries. This is the overload the forest
-        // brush and //tree use.
+        // 26.x addresses trees by configured-feature id (minecraft:oak, ...),
+        // which is what the keyed tree type carries.
         return placeConfiguredFeature(type.id(), editSession, position, RandomSource.create());
     }
 
     @Override
     public boolean generateTree(TreeType type, EditSession editSession, BlockVector3 position) throws MaxChangedBlocksException {
-        // One RandomSource per call: LegacyRandomSource throws a ThreadingDetector
-        // exception on concurrent use, and FAWE runs these from several queue threads.
+        // A new RandomSource per call: FAWE runs this from several queue threads,
+        // and a shared one throws on concurrent use.
         RandomSource random = RandomSource.create();
         String feature = treeFeature(type, random);
         if (feature == null) {
@@ -488,13 +473,12 @@ public class FabricWorld extends AbstractWorld {
 
     /**
      * Places a configured feature through the {@link FabricServerLevelDelegateProxy},
-     * so every {@code setBlock} the feature performs lands in the {@link EditSession}
-     * (and its history) instead of the live world.
+     * so every {@code setBlock} of the feature lands in the {@link EditSession}
+     * and its history instead of the live world.
      *
-     * <p>26.3 folded the configured-feature registry into {@code Registries.FEATURE},
-     * but both {@code ConfiguredFeature} and {@code Feature} expose the same
-     * {@code place(WorldGenLevel, ChunkGenerator, RandomSource, BlockPos)} shape, so
-     * only the registry lookup differs.</p>
+     * <p>26.3 folded the configured-feature registry into
+     * {@code Registries.FEATURE}. Both feature types share the same
+     * {@code place} shape, so only the registry lookup differs.</p>
      */
     private boolean placeConfiguredFeature(String id, EditSession editSession, BlockVector3 position,
                                            RandomSource random)
@@ -525,9 +509,7 @@ public class FabricWorld extends AbstractWorld {
     }
 
     /**
-     * Maps WorldEdit's legacy tree types onto the vanilla tree features. The feature
-     * generator is deterministic, needs no sapling or bonemeal, and honours the tree's
-     * own space requirements.
+     * Maps WorldEdit's legacy tree types onto the vanilla tree features.
      */
     @Nullable
     private static String treeFeature(TreeType type, RandomSource random) {
@@ -874,8 +856,8 @@ public class FabricWorld extends AbstractWorld {
 
     @Override
     public void sendFakeChunk(@Nullable Player player, ChunkPacket packet) {
-        // FAWE's fake-chunk packet type is not constructible without the legacy
-        // NMS mapping layer; authoritative re-sends go through refreshChunk().
+        // Not supported: FAWE's fake-chunk packet type is not constructible here.
+        // Chunk re-sends go through refreshChunk().
     }
 
     @Override

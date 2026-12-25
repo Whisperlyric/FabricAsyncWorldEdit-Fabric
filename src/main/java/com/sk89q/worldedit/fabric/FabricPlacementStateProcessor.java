@@ -41,11 +41,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * {@code //fixblocks} processor for Fabric: recomputes each block's placement state
- * (stair facing and half, fence and wall connections, ...) as if it had just been
- * placed. FAWE core derives the click point and face from the current state; they
- * reach vanilla getStateForPlacement through {@link FabricMutableBlockPlaceContext},
- * with neighbour reads served by {@link FabricLevelProxy}.
+ * {@code //fixblocks} processor for Fabric: recomputes each block's placement
+ * state (stair facing and half, fence and wall connections, ...) as if it had
+ * just been placed. FAWE core derives the click point and face from the
+ * current state; they reach vanilla getStateForPlacement through
+ * {@link FabricMutableBlockPlaceContext}, with neighbour reads served by
+ * {@link FabricLevelProxy}.
  *
  * <p>Port of upstream PaperweightPlacementStateProcessor.
  */
@@ -91,8 +92,8 @@ public class FabricPlacementStateProcessor extends PlacementStateProcessor {
                     side.getOpposite()
             ));
         } catch (RuntimeException e) {
-            // some (modded) blocks' placement logic touches proxy fields that were never
-            // initialized; keep the block as is instead of aborting the whole edit
+            // The placement logic of a block failed; the block is kept as it is
+            // instead of aborting the whole edit.
             if (WARNED_BLOCKS.add(state.getBlockType().id())) {
                 LogManagerCompat.getLogger().warn(
                         "//fixblocks: {} 放置形态计算失败，保持原状", state.getBlockType().id(), e);

@@ -33,10 +33,9 @@ import net.minecraft.world.phys.Vec3;
 import javax.annotation.Nullable;
 
 /**
- * Reusable placement context for {@code //fixblocks}: click location, face and facing
- * are injected by {@link #withSetting} from the block's current state, independent of
- * any player - taking the facing from a player's look would turn every stair toward
- * whoever ran the command.
+ * Reusable placement context for {@code //fixblocks}. Click location, face
+ * and facing are set by {@link #withSetting} from the block's current state;
+ * no player is involved.
  *
  * <p>Port of upstream PaperweightFaweMutableBlockPlaceContext.
  */
@@ -56,8 +55,8 @@ class FabricMutableBlockPlaceContext extends BlockPlaceContext {
 
     @SuppressWarnings("DataFlowIssue")
     FabricMutableBlockPlaceContext(ServerLevel level) {
-        // the super constructor only stores fields, then reads the sentinel position,
-        // which the proxy level answers with AIR
+        // The super constructor only stores fields and then reads the sentinel
+        // position, which the proxy level answers with AIR.
         super(level, null, null, null, DEFAULT_BLOCK_HIT);
         this.level = level;
         this.replaceClicked = false;

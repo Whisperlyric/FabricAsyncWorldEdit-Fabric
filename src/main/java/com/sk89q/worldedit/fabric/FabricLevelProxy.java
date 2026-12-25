@@ -38,14 +38,14 @@ import org.enginehub.linbus.tree.LinCompoundTag;
 import javax.annotation.Nullable;
 
 /**
- * The level handed to blocks while {@code //fixblocks} computes placement states:
- * block, fluid and block entity reads all go through
- * {@link FabricPlacementStateProcessor#getBlockStateAt} (this edit's chunk buffers and
- * second-pass results), never the real ServerLevel - reading the live world from FAWE
- * worker threads blocks the main thread per block and misses in-flight edits.
+ * The level handed to blocks while {@code //fixblocks} computes placement
+ * states. Block, fluid and block entity reads go through
+ * {@link FabricPlacementStateProcessor#getBlockStateAt}, never the real
+ * ServerLevel.
  *
- * <p>Allocated through Unsafe without running a constructor, so any field reached by a
- * non-overridden method is null. Port of upstream PaperweightLevelProxy.
+ * <p>Allocated through Unsafe without running a constructor, so any field
+ * reached by a non-overridden method is null. Port of upstream
+ * PaperweightLevelProxy.
  */
 class FabricLevelProxy extends ServerLevel {
 
