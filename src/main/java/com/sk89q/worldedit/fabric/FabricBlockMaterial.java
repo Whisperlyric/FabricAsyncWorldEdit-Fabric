@@ -93,11 +93,8 @@ public class FabricBlockMaterial extends PassthroughBlockMaterial {
     }
 
     /**
-     * Must not fall back to the bundled JSON: FAWE's built-in registry stops at the
-     * 1.21.4 data version (signs marked false, 26.x blocks such as copper chests
-     * missing), and clipboard read-back (toBaseBlock) gates tile/NBT reattachment on
-     * hasContainer(), so a miss silently drops sign text and chest contents. Vanilla
-     * EntityBlock is the source of truth.
+     * Answers from the vanilla {@code EntityBlock}. The bundled block data is
+     * not used: it stops at an old data version and lacks many 26.x blocks.
      */
     @Override
     public boolean hasContainer() {

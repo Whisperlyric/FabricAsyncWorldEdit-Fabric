@@ -199,8 +199,8 @@ public final class FabricAdapter {
         var tagValueOutput = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, registries);
         blockEntity.saveWithId(tagValueOutput);
         net.minecraft.nbt.CompoundTag savedNative = tagValueOutput.buildResult();
-        // Convert eagerly: a LazyReference evaluated later on the queue thread
-        // returned null for some tiles (copper chests, signs).
+        // Converted eagerly: a LazyReference evaluated on the queue thread may
+        // return null for some tiles.
         try {
             var linTag = com.sk89q.worldedit.fabric.internal.NbtInterner.internLin(savedNative);
             return worldEdit.toBaseBlock(LazyReference.computed(linTag));

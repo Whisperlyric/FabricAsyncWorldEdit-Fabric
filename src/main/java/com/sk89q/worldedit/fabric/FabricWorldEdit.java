@@ -129,10 +129,8 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     /**
-     * Registries seen by {@link #getRegistry}, kept so edits still draining on the queue
-     * when the server stops (final {@code //undo}, a queued mask edit) can finish their
-     * history capture instead of dying on {@code IllegalStateException: Currently invalid}.
-     * The registry objects stay usable in memory after stop.
+     * The registries seen by {@link #getRegistry}, kept so that edits still on
+     * the queue when the server stops can finish their history capture.
      */
     private static final ConcurrentMap<ResourceKey<? extends Registry<?>>, Registry<?>> REGISTRY_CACHE =
             new ConcurrentHashMap<>();
@@ -201,12 +199,11 @@ public class FabricWorldEdit implements ModInitializer {
 
         ServerTickEvents.END_SERVER_TICK.register(ThreadSafeCache.getInstance());
         ServerTickEvents.END_SERVER_TICK.register(server -> ChunkPackets.flushBiomeResends());
-        // Chunk writes from FAWE's queue threads are applied here, budgeted per tick,
-        // so a large //undo spreads over several ticks instead of freezing one.
+        // Applies the chunk writes that FAWE queued, within a budget per tick.
         ServerTickEvents.START_SERVER_TICK.register(
                 com.sk89q.worldedit.fabric.internal.FabricPendingApplies::tick);
-        // Registered after the applies hook on purpose: deferred light rechecks must
-        // only enqueue once their chunk writes have actually landed.
+        // Registered after the applies hook, so that light rechecks are only
+        // enqueued once the chunk writes of a tick have landed.
         ServerTickEvents.START_SERVER_TICK.register(
                 server -> com.sk89q.worldedit.fabric.internal.FabricRelightQueue.tick());
         CommandRegistrationCallback.EVENT.register(this::registerCommands);
@@ -221,10 +218,9 @@ public class FabricWorldEdit implements ModInitializer {
         UseItemCallback.EVENT.register(this::onRightClickItem);
         LOGGER.info("WorldEdit for Fabric (version {}) is loaded", getInternalVersion());
 
-        // Sodium 0.9.x's NVIDIA driver workarounds (GL_DEBUG_OUTPUT_SYNCHRONOUS, threaded
-        // optimizations off) serialize every startup GL call of a large pack and stall
-        // launch for minutes. Sodium has no switch, so clear its workaround set by
-        // reflection (filled during entrypoints and never changed afterwards).
+        // Sodium's NVIDIA driver workarounds stall the start of the client with
+        // a large pack for minutes. Sodium has no switch for them, so its
+        // workaround set is cleared by reflection.
         try {
             Class<?> workarounds = Class.forName(
                 "net.caffeinemc.mods.sodium.client.compatibility.workarounds.Workarounds");
@@ -233,9 +229,8 @@ public class FabricWorldEdit implements ModInitializer {
             @SuppressWarnings("unchecked")
             java.util.concurrent.atomic.AtomicReference<java.util.Set<?>> ref =
                 (java.util.concurrent.atomic.AtomicReference<java.util.Set<?>>) field.get(null);
-            // the set is an unmodifiable wrapper (clear() throws), so swap the whole
-            // reference; Sodium's init has filled it by now and never refills it, so GL
-            // context creation (after all entrypoints) reads the empty set
+            // The set is an unmodifiable wrapper, so the whole reference is
+            // swapped; GL context creation later reads the empty set.
             ref.set(java.util.Collections.emptySet());
             LOGGER.info("Sodium driver workarounds cleared (GL sync workaround disabled)");
         } catch (ClassNotFoundException ignored) {
@@ -269,8 +264,7 @@ public class FabricWorldEdit implements ModInitializer {
             }
         }
 
-        // Per-player edit visibility mode: sync applies with immediate client updates,
-        // async batches them into full chunk re-sends at flush (freeze-update style).
+        // /fawemode: the per-player edit mode, sync or async.
         dispatcher.register(Commands.literal("fawemode")
             .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             .then(Commands.literal("sync").executes(ctx -> {
@@ -295,8 +289,7 @@ public class FabricWorldEdit implements ModInitializer {
                 return 1;
             })));
 
-        // CUI display control: /fawecui shows again and resends the selection, off hides,
-        // on shows explicitly. Hidden = server stops CUI packets, client clears CUI state.
+        // /fawecui: shows the selection again, off hides it, on shows it.
         dispatcher.register(Commands.literal("fawecui")
             .requires(source -> source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             .executes(ctx -> {
@@ -383,8 +376,9 @@ public class FabricWorldEdit implements ModInitializer {
 
     private FabricPermissionsProvider getInitialPermissionsProvider() {
         FabricPermissionsProvider vanilla = new FabricPermissionsProvider.VanillaPermissionsProvider(platform);
-        // use fabric-api's permission module when present (permission mods such as
-        // LuckPerms Fabric take effect), otherwise keep the vanilla op/creative checks
+        // Uses fabric-api's permission module when present, so that permission
+        // mods such as LuckPerms Fabric take effect; otherwise the vanilla op
+        // and creative checks stay.
         FabricPermissionsProvider viaApi = FabricPermissionsProvider.FabricApiPermissionsProvider.create(vanilla);
         return viaApi != null ? viaApi : vanilla;
     }
@@ -441,7 +435,8 @@ public class FabricWorldEdit implements ModInitializer {
                 );
             }
         });
-        // Features are not registered yet for 26.3 (Registries.CONFIGURED_FEATURE changed).
+        // Features are not registered yet for 26.3, where
+        // Registries.CONFIGURED_FEATURE changed.
         // Structures
         for (Identifier name : server.registryAccess().lookupOrThrow(Registries.STRUCTURE).keySet()) {
             String key = name.toString();
@@ -467,9 +462,8 @@ public class FabricWorldEdit implements ModInitializer {
         initFawe();
         setupRegistries(minecraftServer);
 
-        // SERVER_STARTED can run on the render thread for an integrated server.
-        // FAWE's QueueHandler checks Fawe.isMainThread() from the server tick, so pin
-        // the main thread to the actual server thread on the next server task.
+        // SERVER_STARTED can run on the render thread of an integrated server,
+        // so FAWE's main thread is pinned on the next server task.
         minecraftServer.execute(() -> {
             if (Fawe.instance() != null) {
                 Fawe.instance().setMainThread();
@@ -482,10 +476,9 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     private void onStopServer(MinecraftServer minecraftServer) {
-        // Flush deferred chunk writes before anything tears the world down. If this
-        // event did not run on the server thread, keep the queue rather than
-        // pretending the edits were applied; onStartingServer drops leftovers in
-        // the next world.
+        // Run the pending chunk writes before the world goes away. If this event
+        // did not run on the server thread the queue is kept, and the next
+        // server start drops it.
         int pendingApplies = com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainCompletely(minecraftServer);
         WorldEdit worldEdit = WorldEdit.getInstance();
         worldEdit.getSessionManager().unload();
@@ -507,23 +500,19 @@ public class FabricWorldEdit implements ModInitializer {
         try {
             Fawe.set(new FaweFabric(this));
             Fawe.setupInjector();
-            // FabricChunkGet now extends CharGetBlocks and provides real chunk access.
             Settings settings = Settings.settings();
             Settings.LIMITS defaultLimit = settings.LIMITS.get("default");
             if (defaultLimit != null) {
-                // on: undo/history held up on 32M-block edits, and without fast placement
-                // large edits only get the slow per-block path (~550k blocks/s)
+                // Fast placement keeps large edits on the fast path.
                 defaultLimit.FAST_PLACEMENT = true;
             }
             settings.HISTORY.USE_DATABASE = false;
             settings.REGION_RESTRICTIONS = false;
-            // NMSRelighter (MODE=1/2's original relighter) must never come back: its
-            // fix pass re-read chunks through FAWE's queue, which deadlocked against
-            // the server thread (//resize 20 on 3x1x3 wedged the keyed queue). The
-            // platform relighter is now FabricVanillaRelighter — it only enqueues
-            // light rechecks on the vanilla facade (ScalableLux accelerates it when
-            // installed) — so MODE keeps its FAWE-configured value, default 1.
-            // "-Dfawe.lighting.relighter=none" restores the old hard-off behaviour.
+            // Relighting is done by FabricVanillaRelighter, which only enqueues
+            // light rechecks on the vanilla light engine. NMSRelighter is not
+            // used: it re-read chunks through FAWE's queue and deadlocked against
+            // the server thread. MODE keeps its configured value unless
+            // -Dfawe.lighting.relighter=none is set.
             if ("none".equals(System.getProperty("fawe.lighting.relighter", "vanilla"))) {
                 settings.LIGHTING.MODE = 0;
             }
@@ -625,10 +614,9 @@ public class FabricWorldEdit implements ModInitializer {
     }
 
     /**
-     * Restores on-disk history through FAWE's public hook
-     * {@link LocalSession#loadSessionHistoryFromDisk}: edits under
-     * {@code history/<world>/<uuid>/} are loaded back so //undo survives restarts.
-     * Idempotent per world (LocalSession skips by currentWorld).
+     * Loads the on-disk history of the player through
+     * {@link LocalSession#loadSessionHistoryFromDisk}, so //undo survives a
+     * restart. It is idempotent per world.
      */
     private void onPlayerJoin(ServerPlayer player, MinecraftServer server) {
         if (player.level() instanceof ServerLevel serverLevel) {

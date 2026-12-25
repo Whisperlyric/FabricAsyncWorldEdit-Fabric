@@ -241,10 +241,9 @@ class FabricPlatform extends AbstractPlatform implements MultiUserPlatform {
 
     @Override
     public RelighterFactory getRelighterFactory() {
-        // Vanilla light-engine facade, accelerated by ScalableLux when installed (it
-        // mixins the engine). NMSRelighter is gone: its fix pass re-read chunks through
-        // FAWE's queue and deadlocked against the server thread. MODE=0 keeps the
-        // processor inert; the relight itself defers to FabricRelightQueue.
+        // Vanilla light-engine facade, accelerated by ScalableLux when installed.
+        // MODE=0 keeps the processor inert; the relight itself is deferred to
+        // FabricRelightQueue.
         return (relightMode, world, queue) -> {
             if (com.fastasyncworldedit.core.configuration.Settings.settings().LIGHTING.MODE == 0) {
                 return com.fastasyncworldedit.core.extent.processor.lighting.NullRelighter.INSTANCE;
