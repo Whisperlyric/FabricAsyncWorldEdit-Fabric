@@ -27,13 +27,12 @@ import java.lang.reflect.Method;
 import java.util.UUID;
 
 /**
- * Open Parties and Claims edit access, via the official static entry
- * {@code OpenPACServerAPI.get(server)} then
- * {@code IChunkProtectionAPI.hasChunkAccess(uuid, dim, cx, cz)} (covers personal
- * claims, party sharing and trust groups).
+ * Open Parties and Claims edit access, queried through
+ * {@code OpenPACServerAPI.get(server)} and
+ * {@code IChunkProtectionAPI.hasChunkAccess(uuid, dim, cx, cz)}.
  *
- * <p>Fully reflective: OPAC is optional, and an absent or uninitialized OPAC always
- * allows. Methods are resolved once; call() checks once per chunk, never per block.
+ * <p>Fully reflective: OPAC is optional, and an absent or uninitialized OPAC
+ * always allows. The methods are resolved once.</p>
  */
 public final class OpacGuard {
 
@@ -66,7 +65,7 @@ public final class OpacGuard {
         }
     }
 
-    /** Whether OPAC is hooked up (for hints or toggles). */
+    /** Whether OPAC is installed and hooked up. */
     public static boolean available() {
         return probe();
     }

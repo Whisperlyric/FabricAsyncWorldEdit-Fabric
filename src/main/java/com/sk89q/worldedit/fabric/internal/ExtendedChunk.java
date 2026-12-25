@@ -33,8 +33,7 @@ public interface ExtendedChunk {
      *
      * @param pos the position to set
      * @param state the state to set
-     * @param flag I honestly have no idea and can't be bothered to investigate, we pass {@code
-     *     0}
+     * @param flag the block update flags, {@code 0} here
      * @param update the update flag, see side-effect for details
      * @return the old block state, or {@code null} if unchanged
      */

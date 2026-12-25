@@ -123,8 +123,8 @@ public class FabricTransmogrifier {
     }
 
     /**
-     * WE BlockStates are interned (BlockTypesCache), so caching by value is safe:
-     * repeated blocks, the norm in large edits, transmog with a single lookup.
+     * Cache keyed by WorldEdit block state. WorldEdit states are interned, so
+     * equal states are the same object.
      */
     private static final java.util.concurrent.ConcurrentHashMap<BlockState, net.minecraft.world.level.block.state.BlockState> TO_MINECRAFT_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();

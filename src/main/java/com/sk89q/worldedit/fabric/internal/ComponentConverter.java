@@ -38,8 +38,8 @@ import javax.annotation.Nullable;
 public class ComponentConverter {
 
     /**
-     * Converts a legacy {@code &}-coded string ("&cError...") into a styled MC component.
-     * WE/FAWE error captions arrive as legacy strings; plain literals would show the codes.
+     * Converts a legacy {@code &}-coded string ("&cError...") into a styled
+     * component. WE and FAWE captions arrive as such legacy strings.
      */
     public static net.minecraft.network.chat.MutableComponent fromLegacy(String msg, @Nullable net.minecraft.ChatFormatting base) {
         net.minecraft.network.chat.MutableComponent root = net.minecraft.network.chat.Component.empty();
