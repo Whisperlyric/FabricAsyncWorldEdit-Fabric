@@ -10,13 +10,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 /**
  * Deferred light rechecks from {@link FabricVanillaRelighter}.
  *
- * <p>{@code fixLightingSafe} runs on FAWE's command thread while the chunk writes it
- * describes may still sit in {@link FabricPendingApplies}. Enqueueing
- * {@code checkBlock}/{@code propagateLightSources} at that moment would let the light
- * engine (ScalableLux processes asynchronously) recheck against the pre-edit blocks.
- * Entries therefore wait here; {@link #tick} runs on the server thread from a
- * START_SERVER_TICK hook registered after the applies hook, and only releases a
- * chunk's rechecks once that chunk's level has no pending applies left.</p>
+ * <p>{@code fixLightingSafe} runs on FAWE's command thread while the chunk
+ * writes it describes may still be pending in {@link FabricPendingApplies}.
+ * The entries wait here until {@link #tick}, which runs on the server thread
+ * from a START_SERVER_TICK hook registered after the applies hook, and are
+ * released once their level has no pending applies left.</p>
  */
 public final class FabricRelightQueue {
 

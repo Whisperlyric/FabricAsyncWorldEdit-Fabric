@@ -9,23 +9,14 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Chunk writes must run on the server thread ({@code LevelChunk}, the light engine
- * and client synchronisation are server-only), but FAWE's queue runs on its own
- * pool. {@code FabricChunkGet.call} therefore only records the apply here and
- * returns; the task runs either before the next command or at the start of the
- * next server tick.
+ * Chunk writes must run on the server thread, but FAWE's queue runs on its
+ * own pool. {@code FabricChunkGet.call} only records the apply here and
+ * returns; the task runs before the next command or at the start of the
+ * next server tick, within a time budget, so that a large backlog spreads
+ * over several ticks.
  *
- * <p>Both drains are budgeted. A large undo can leave thousands of chunk applies
- * pending, so they are spread over ticks instead of stalling one tick or one
- * command indefinitely.</p>
- *
- * <p>Entries are never removed from {@link #PENDING} while the server runs: an
- * earlier version removed the mapping when a queue looked empty, which raced with
- * {@link #register} on FAWE's pool threads — a task added between the emptiness
- * check and the removal landed in an orphaned queue and never ran, leaving its
- * future (and the FAWE worker waiting on it) blocked forever. An empty
- * {@link ConcurrentLinkedQueue} per loaded dimension is a negligible cost; the map
- * is only cleared on shutdown via {@link #clear()}.</p>
+ * <p>Entries are never removed from {@link #PENDING} while the server runs;
+ * the map is only cleared on shutdown through {@link #clear()}.</p>
  */
 public final class FabricPendingApplies {
 
@@ -64,19 +55,19 @@ public final class FabricPendingApplies {
     }
 
     /**
-     * Runs pending applies for the current server thread before a command reads the
-     * world, within {@link #COMMAND_BUDGET_NS}. Anything left stays queued for the
-     * tick handler.
+     * Runs pending applies before a command reads the world, within
+     * {@link #COMMAND_BUDGET_NS}. Anything left stays queued for the tick
+     * handler.
      */
     public static void drainAll() {
         drain(null, COMMAND_BUDGET_NS);
     }
 
     /**
-     * Runs every pending apply of {@code server} without a budget. Called from the
-     * SERVER_STOPPING handler. Returns the number of tasks that could not be run
-     * because this thread does not own their server (for example an integrated
-     * server event fired off-thread); the caller must not silently discard those.
+     * Runs every pending apply of {@code server} without a budget. Called from
+     * the SERVER_STOPPING handler. Returns the number of tasks that could not
+     * run because this thread does not own their server; the caller must not
+     * discard those.
      */
     public static int drainCompletely(MinecraftServer server) {
         drain(server, Long.MAX_VALUE);
@@ -121,8 +112,7 @@ public final class FabricPendingApplies {
                 try {
                     task.run();
                 } catch (Exception e) {
-                    // One chunk must not abort the whole tick/command drain; the
-                    // apply itself logs its stage failures, this is the last resort.
+                    // One failing apply must not abort the whole drain.
                     com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger().error(
                             "[FAWE-APPLY] deferred chunk apply failed", e);
                 }
@@ -152,8 +142,8 @@ public final class FabricPendingApplies {
 
         @Override
         public void run() {
-            // No queue bookkeeping here: an inline (server-thread) task stays queued
-            // until the next drain polls it, and the done flag makes that poll a no-op.
+            // The done flag makes a second run a no-op. A task that already ran
+            // inline stays queued until the next drain polls it.
             if (!done.compareAndSet(false, true)) {
                 return;
             }

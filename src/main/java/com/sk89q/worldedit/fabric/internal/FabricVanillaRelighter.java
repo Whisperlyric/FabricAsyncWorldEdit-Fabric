@@ -10,21 +10,19 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Relighter that drives the vanilla light-engine facade
- * ({@code LevelLightEngine.checkBlock} / {@code propagateLightSources}) per edited
- * chunk. When ScalableLux is installed its mixins intercept these calls and the work
- * runs on its multithreaded engine; without it the vanilla engine handles them. No
- * ScalableLux-specific code, so the relighter works with or without the mod.
+ * Relighter that drives the vanilla light engine
+ * ({@code LevelLightEngine.checkBlock} / {@code propagateLightSources}) per
+ * edited chunk. ScalableLux intercepts these calls when it is installed; the
+ * relighter has no ScalableLux-specific code and works with or without the
+ * mod.
  *
- * <p>This replaces {@code NMSRelighter}, whose hang was structural: it re-read chunk
- * data through FAWE's queue (blocking executor) while the server thread waited on the
- * same keyed queue. Here the only work at fix time is enqueueing light rechecks —
- * thread-safe on both engines — and the deadlock edge does not exist.</p>
+ * <p>This replaces {@code NMSRelighter}, which re-read chunk data through
+ * FAWE's queue while the server thread waited on the same queue. Here the
+ * only work at fix time is enqueueing light rechecks.</p>
  *
- * <p>FAWE defers chunk writes to the server thread ({@link FabricPendingApplies}), so
- * {@link #fixLightingSafe} must not enqueue light rechecks immediately: the light
- * engine could process them against the pre-edit blocks. The chunk set is therefore
- * handed to {@link FabricRelightQueue}, which flushes after the applies of a tick.</p>
+ * <p>Chunk writes are deferred to the server thread ({@link FabricPendingApplies}),
+ * so {@link #fixLightingSafe} hands the chunk set to {@link FabricRelightQueue},
+ * which flushes after the applies of a tick.</p>
  */
 public final class FabricVanillaRelighter implements Relighter {
 

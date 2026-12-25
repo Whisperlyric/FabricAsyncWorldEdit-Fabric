@@ -8,16 +8,13 @@ import net.minecraft.nbt.CompoundTag;
 import org.enginehub.linbus.tree.LinCompoundTag;
 
 /**
- * Small, bounded interner for tile-entity NBT. Copy/paste and history repeatedly
- * see identical sign/chest tags; sharing the immutable LinCompoundTag avoids
- * retaining one deep copy per position. The cache is deliberately bounded and
- * process-wide: entries are evicted by count and approximate byte size, so it
- * cannot grow with the world or with repeated edits.
+ * Bounded, process-wide interner for block entity NBT. Copy, paste and
+ * history see many identical tags; sharing one immutable LinCompoundTag per
+ * distinct NBT saves memory. Entries are evicted by count and by byte size.
  *
  * <p>The lock is only held for map operations. Key comparison is the deep
- * {@link CompoundTag} equals, and the native&rarr;Lin conversion runs outside the
- * lock: both are O(tag size), and holding the lock through them would serialise
- * the server thread (apply) against FAWE's queue threads (copy/history).</p>
+ * {@link CompoundTag} equals, and the conversion to a Lin tag runs outside
+ * the lock.</p>
  */
 public final class NbtInterner {
 
