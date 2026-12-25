@@ -24,10 +24,10 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * Client side of the hide mode ({@code /faweselmode hide}): on a non-CUI mode packet,
- * clear WorldEditCUI's session state by reflection so it stops drawing. Switching back
- * to CUI makes the server re-handshake and resend the selection, and WorldEditCUI
- * recovers on its own.
+ * Client side of the hidden selection display mode ({@code /fawecui off}):
+ * on a non-CUI mode packet, WorldEditCUI's session state is cleared by
+ * reflection so that it stops drawing. Switching back to CUI makes the server
+ * re-handshake and resend the selection.
  */
 public final class CuiHideSync {
 

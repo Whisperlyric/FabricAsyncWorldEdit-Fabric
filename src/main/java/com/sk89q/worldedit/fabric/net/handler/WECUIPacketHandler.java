@@ -34,15 +34,12 @@ import org.enginehub.worldeditcui.protocol.CUIPacketHandler;
 
 /**
  * Server side of the WorldEdit CUI protocol, wired through the shared
- * {@code worldeditcui_protocol} mod — the same integration the official
- * WorldEdit 26.x build uses: handlers are registered through the protocol
- * library's {@link CUIPacketHandler#instance()} API instead of owning a
- * Fabric receiver, so entry-point ordering between this mod and the
- * protocol mod is irrelevant.
+ * {@code worldeditcui_protocol} mod. Handlers are registered through the
+ * protocol library's {@link CUIPacketHandler#instance()} API, so the order of
+ * the entry points of this mod and the protocol mod does not matter.
  *
- * <p>The protocol mod is an <b>optional</b> dependency: with no CUI client
- * installed this class is inert. To keep the optional boundary clean, every
- * {@link CUIPacket} reference lives in this class only.</p>
+ * <p>The protocol mod is an <b>optional</b> dependency: without it this class
+ * is inert. Every {@link CUIPacket} reference lives in this class only.</p>
  */
 public final class WECUIPacketHandler {
     private static final boolean AVAILABLE =
@@ -60,9 +57,8 @@ public final class WECUIPacketHandler {
         if (!AVAILABLE) {
             return;
         }
-        // Order-independent handler registration through the protocol library —
-        // the library owns the underlying Fabric receiver and its entrypoint
-        // registers the payload channels themselves.
+        // The protocol library owns the Fabric receiver and registers the
+        // payload channels.
         CUIPacketHandler.instance().registerServerboundHandler((packet, context) -> {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
@@ -75,17 +71,13 @@ public final class WECUIPacketHandler {
             }
             session.handleCUIInitializationMessage(text.toString(), actor);
         });
-        // Prime every joining player's session: WE core only dispatches selection
-        // events once a session is marked CUI-capable, and some clients (or a
-        // client joining before the receiver) may never deliver their own
-        // handshake. Idempotent.
-        //
-        // The handshake must be "v|<version>", not "init|...": for a session without CUI
-        // support LocalSession only parses the "v" prefix (enables CUI and resends the
-        // selection) and silently ignores "init".
+        // Mark the session of every joining player as CUI-capable; WorldEdit
+        // only dispatches selection events to such a session. The handshake is
+        // "v|<version>": a session without CUI support only parses the "v"
+        // prefix and ignores "init".
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.player;
-            // the mode is per session (a reconnect restores CUI); dispatch on it
+            // The mode is per session; a reconnect restores CUI.
             if (SelViewRegistry.mode(player.getUUID()) == SelViewRegistry.Mode.CUI) {
                 reinitialize(player);
             }

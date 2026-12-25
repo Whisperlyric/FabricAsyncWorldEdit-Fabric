@@ -30,9 +30,9 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Per-player selection display mode: CUI (default, packets go to WorldEditCUI) or
- * hidden (server stops sending, client clears its CUI state). Kept per session; a
- * reconnect restores CUI.
+ * Per-player selection display mode: CUI (the default, packets go to
+ * WorldEditCUI) or hidden (the server stops sending, the client clears its
+ * CUI state). The mode lasts for one session; a reconnect restores CUI.
  */
 public final class SelViewRegistry {
 
