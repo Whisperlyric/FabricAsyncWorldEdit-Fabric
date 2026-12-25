@@ -24,16 +24,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Per-player edit preferences.
- *
- * <ul>
- *   <li><b>async/sync</b>: how block writes reach clients. sync updates block by
- *       block (vanilla look); async writes silently and resends whole chunks
- *       (frozen, batched reveal).</li>
- *   <li><b>biomeBox</b>: vanilla-aligned mode for //setbiome. When non-null, only
- *       quarts fully inside the box (world quart coordinates) are applied, matching
- *       /fillbiome's inward semantics; null means outward-touching (FAWE default).</li>
- * </ul>
+ * Per-player edit mode. async (the default) applies an edit in batches and
+ * re-sends whole chunks; sync updates block by block with neighbour updates.
  */
 public final class EditModeRegistry {
 
@@ -43,13 +35,8 @@ public final class EditModeRegistry {
     }
 
     /**
-     * Defaults to async: silent batched writes plus chunk resends, without per-block
-     * neighbour updates. sync is only a visual fallback (vanilla per-block look with
-     * neighbour updates, much slower on large edits).
-     *
-     * <p>A null {@code playerId} (e.g. the actor context not reaching the queue thread on
-     * the fast path) must return the default directly: a null key throws in
-     * ConcurrentHashMap and aborts call(), so FAWE reports success while no block lands.
+     * Whether the player's edits are applied asynchronously; the default for
+     * an unknown or {@code null} player is async.
      */
     public static boolean isAsync(UUID playerId) {
         if (playerId == null) {

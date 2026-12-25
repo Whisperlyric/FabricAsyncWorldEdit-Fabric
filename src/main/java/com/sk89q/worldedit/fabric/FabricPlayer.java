@@ -63,18 +63,16 @@ public class FabricPlayer extends AbstractPlayerActor {
     }
 
     /**
-     * Exposes the backing server player for integrations that need native APIs beyond
-     * the WorldEdit actor surface (e.g. item components on client-visible stacks).
+     * Returns the backing server player, for integrations that need more than
+     * the WorldEdit actor.
      */
     public ServerPlayer getServerPlayer() {
         return this.player;
     }
 
     /**
-     * Meta must live per-player UUID, not per-wrapper instance: adaptPlayer() creates a
-     * fresh FabricPlayer per call, and FAWE's @Confirm handshake (setMeta("cmdConfirm")
-     * during the blocked command, deleteMeta in //confirm) crosses two separate actor
-     * instances. Keying by UUID also keeps respawn/world-change wrappers consistent.
+     * Meta per player UUID, not per FabricPlayer instance: adaptPlayer() creates
+     * a new FabricPlayer for every call.
      */
     private static final Map<UUID, Map<String, Object>> META_BY_UUID = new ConcurrentHashMap<>();
 
@@ -147,8 +145,8 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     @Override
     public void dispatchCUIEvent(CUIEvent event) {
-        // Guarded + isolated in WECUIPacketHandler so this class never touches
-        // CUIPacket when the optional protocol mod is absent.
+        // Sent through WECUIPacketHandler, the only class that touches the
+        // optional CUI protocol.
         WECUIPacketHandler.dispatch(this.player, event);
     }
 
@@ -187,8 +185,8 @@ public class FabricPlayer extends AbstractPlayerActor {
 
     @Override
     public void print(Component component) {
-        // FAWE start - no global "(FAWE)" prefix in this Fabric port. The component keeps
-        // its own styling; the Bukkit-style prefix template is intentionally not applied.
+        // FAWE start - the component keeps its own style; the global FAWE prefix
+        // is not applied in this port.
         var formatted = Caption.color(WorldEditText.format(component, getLocale()), getLocale());
         this.player.sendSystemMessage(ComponentConverter.Serializer.fromJson(
             GsonComponentSerializer.INSTANCE.serialize(formatted),

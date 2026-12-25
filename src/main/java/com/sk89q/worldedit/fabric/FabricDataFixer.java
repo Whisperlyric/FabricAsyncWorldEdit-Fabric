@@ -687,8 +687,7 @@ class FabricDataFixer implements com.sk89q.worldedit.world.DataFixer {
                     boolean flag;
 
                     if (s1 == null) {
-                        // CraftBukkit - Remove unnecessary warning (occurs when deserializing a Shulker Box item)
-                        // DataInspectorBlockEntity.a.warn("Unable to resolve BlockEntity for ItemInstance: {}", s);
+                        // No block entity for an unknown id; the vanilla warning is left out.
                         flag = false;
                     } else {
                         flag = !nbttagcompound2.contains("id");

@@ -59,14 +59,11 @@ public interface FabricPermissionsProvider {
     }
 
     /**
-     * Queries fabric-api's built-in permission module (fabric-permission-api-v1): checks
-     * registered by permission mods (LuckPerms Fabric, open-parties-and-claims, ...) win,
-     * and an unanswered query (null) falls back to vanilla op checks. Mirrors the v1
-     * path of the official WorldEdit fabric FabricPermissionsProvider.
-     *
-     * <p>Only newer fabric-api bundles the module (0.155.3 on 26.1.2 ships 1.0.3; the
-     * 26.3 aggregate does not, official WE ships it jar-in-jar), so access is fully
-     * reflective and {@link #create} returns null when it is missing.
+     * Queries fabric-api's permission module (fabric-permission-api-v1) when
+     * the installed fabric-api bundles it. Checks registered by permission
+     * mods (LuckPerms Fabric, Open Parties and Claims, ...) win; an unanswered
+     * query falls back to vanilla op checks. Access is fully reflective, and
+     * {@link #create} returns null when the module is missing.
      */
     class FabricApiPermissionsProvider implements FabricPermissionsProvider {
 

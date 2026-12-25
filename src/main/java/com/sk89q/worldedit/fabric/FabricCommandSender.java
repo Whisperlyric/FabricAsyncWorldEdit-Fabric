@@ -97,7 +97,7 @@ public class FabricCommandSender extends AbstractNonPlayerActor {
     }
 
     private void sendColorized(String msg, ChatFormatting formatting) {
-        // FAWE captions arrive as legacy &-coded strings; plain literals would show the codes.
+        // FAWE captions arrive as legacy &-coded strings.
         sendMessage(ComponentConverter.fromLegacy(msg, formatting));
     }
 

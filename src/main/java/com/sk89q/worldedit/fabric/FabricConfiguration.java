@@ -59,8 +59,8 @@ public class FabricConfiguration extends PropertiesConfiguration {
     }
 
     /**
-     * Persists one boolean so in-game toggles survive a restart.
-     * PropertiesConfiguration has no public save method, so write the store atomically.
+     * Sets a boolean and writes the configuration file, so that in-game toggles
+     * survive a restart.
      */
     public void saveBoolean(String key, boolean value) {
         properties.setProperty(key, Boolean.toString(value));

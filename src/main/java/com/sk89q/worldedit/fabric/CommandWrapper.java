@@ -64,11 +64,9 @@ public final class CommandWrapper {
         aliases.add(command.getName()).addAll(command.getAliases());
 
         Command<CommandSourceStack> commandRunner = ctx -> {
-            // FAWE defers chunk writes to the server thread. Drain what fits in the
-            // command budget here so a command issued right after another one (//set 0
-            // then //stack 2) reads the applied chunk instead of the blocks //set just
-            // replaced. Budget-bound: anything beyond it still applies via the tick
-            // handler, so the very tail of a huge backlog can remain briefly stale.
+            // Run the chunk writes that FAWE has queued, within the command
+            // budget, so that a command issued right after another one reads
+            // the applied blocks.
             com.sk89q.worldedit.fabric.internal.FabricPendingApplies.drainAll();
             String input = ctx.getInput();
             if (!input.startsWith("/")) {
@@ -95,8 +93,9 @@ public final class CommandWrapper {
     }
 
     /**
-     * WorldEdit's BlockVector3 parser expects {@code x,y,z}; Fabric users often type
-     * {@code x y z}. Normalise only pos1/pos2 so patterns containing spaces are untouched.
+     * WorldEdit's BlockVector3 parser expects {@code x,y,z}; coordinates typed
+     * as {@code x y z} are rewritten for pos1 and pos2 only, so patterns that
+     * contain spaces are untouched.
      */
     private static String normalizeSpaceCoordinates(String input) {
         Matcher matcher = SPACE_COORDINATES.matcher(input);
