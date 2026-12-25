@@ -13,13 +13,9 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import java.io.EOFException;
 
 /**
- * 功能名：历史条目容错
- * A history file truncated by a hard crash (force-killing the game mid-write) makes
- * every //undo and //redo retry the same entry and fail with an EOFException wrapped
- * in a RuntimeException — and because LocalSession only advances its history pointer
- * after setBlocks succeeds, the corrupt entry blocks all older entries forever.
- * Treat an EOF as an empty change set: the entry is consumed, later entries stay
- * reachable, and the loss is limited to the one broken snapshot.
+ * Skips history entries whose file was truncated by a crash. An EOF is
+ * treated as an empty change set: the entry is consumed and the older entries
+ * stay reachable.
  */
 @Mixin(value = LocalSession.class, remap = false)
 public class MixinLocalSession {

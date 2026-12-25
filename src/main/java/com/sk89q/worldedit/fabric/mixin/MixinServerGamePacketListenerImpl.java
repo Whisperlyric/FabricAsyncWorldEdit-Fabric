@@ -32,14 +32,13 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Left-click-on-air detection, ported from the official WorldEdit fabric adapter.
- * Fabric API has no such callback, so it is inferred from swing packets: a
- * START_DESTROY_BLOCK action carries its own swing and is counted off first; any swing
- * left over is a left click on air and goes to the WE tool chain (superpickaxe etc.).
- * 26.3 renamed handleAnimate/ServerboundSwingPacket to handlePunch/ServerboundPunchPacket,
- * picked per version by //#if. Both handlers call {@code resetLastActionTime} first,
- * the stable injection anchor, and the callback takes no packet argument to stay clear
- * of the renamed packet class.
+ * Left-click-on-air detection, ported from the official WorldEdit fabric
+ * adapter. Fabric API has no such callback, so it is inferred from swing
+ * packets: a START_DESTROY_BLOCK action carries its own swing and is counted
+ * off first; any swing left over is a left click on air and goes to the WE
+ * tool chain (superpickaxe etc.). Both handlers call
+ * {@code resetLastActionTime} first, which is the injection anchor; the
+ * handler renamed in 26.3 is selected by //#if.
  */
 @Mixin(ServerGamePacketListenerImpl.class)
 public abstract class MixinServerGamePacketListenerImpl {
