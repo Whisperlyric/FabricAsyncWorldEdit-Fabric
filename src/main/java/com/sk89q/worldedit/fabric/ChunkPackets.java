@@ -44,13 +44,14 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ChunkPackets {
 
     /**
-     * Biome edits happen per 4x4x4 quart, so defer the packet until the end of the tick.
-     * One packet per touched chunk instead of one per quart.
+     * Chunks whose biomes are re-sent at the end of the tick: one packet per
+     * chunk, whatever the number of edited quarts.
      */
     private static final Set<LevelChunk> PENDING_BIOMES = ConcurrentHashMap.newKeySet();
     /**
-     * After a direct chunk write (async fast path), resend the whole chunk at tick end:
-     * END_SERVER_TICK runs after the light queue, so the packet carries the edited light.
+     * Chunks re-sent at the end of the tick after a direct chunk write (the
+     * async fast path). END_SERVER_TICK runs after the light queue, so the
+     * packet carries the edited light.
      */
     private static final Set<LevelChunk> PENDING_CHUNK_RESEND = ConcurrentHashMap.newKeySet();
 
@@ -59,8 +60,8 @@ public final class ChunkPackets {
 
     /** True if {@code chunk} is still the instance the chunk map tracks. */
     private static boolean isLive(ServerLevel level, LevelChunk chunk) {
-        // A queued resend can outlive the chunk's ticket; serialising a detached
-        // instance would resend stale data over the live one.
+        // A queued resend can outlive the chunk's ticket; a detached chunk is
+        // not re-sent.
         return level.getChunkSource().getChunkNow(chunk.getPos().x(), chunk.getPos().z()) == chunk;
     }
 
@@ -70,8 +71,7 @@ public final class ChunkPackets {
             return;
         }
         var players = level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false);
-        // Serialising a chunk + light for nobody is pure tick cost: a large //undo
-        // touches hundreds of chunks nobody is near.
+        // Nothing is sent for a chunk that no player is tracking.
         if (players.isEmpty()) {
             return;
         }
@@ -111,9 +111,8 @@ public final class ChunkPackets {
     }
 
     /**
-     * Sends at most {@link #MAX_RESENDS_PER_TICK} chunks and leaves the rest queued:
-     * sending every chunk of a large edit in one tick stalls the server and floods the
-     * client, which reads as "undo froze / broke".
+     * Sends at most {@link #MAX_RESENDS_PER_TICK} chunks and leaves the rest
+     * queued.
      */
     private static final int MAX_RESENDS_PER_TICK = 64;
 

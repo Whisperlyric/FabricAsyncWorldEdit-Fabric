@@ -65,16 +65,12 @@ import java.util.concurrent.CompletableFuture;
 /**
  * FAWE IChunkGet backed directly by a Fabric {@link LevelChunk}.
  *
- * <p>FAWE calls this from its queue threads. Threading rules:</p>
- * <ul>
- *   <li>Block and biome data are read from the section containers directly, as the
- *   other FAWE platforms do.</li>
- *   <li>Block entities and entities are server-thread state: they are only ever
- *   captured on the server thread ({@link #onServerThread}), as the pre-edit
- *   snapshot or as a read capture cached for this get.</li>
- *   <li>Writes are recorded in {@link #call} and applied on the server thread via
- *   {@code FabricPendingApplies}.</li>
- * </ul>
+ * <p>FAWE calls this from its queue threads. Block and biome data are read
+ * from the section containers directly. Block entities and entities are
+ * captured on the server thread ({@link #onServerThread}), as the pre-edit
+ * snapshot or as a read capture cached for this get. Writes are recorded in
+ * {@link #call} and applied on the server thread through
+ * {@code FabricPendingApplies}.</p>
  */
 public final class FabricChunkGet extends CharGetBlocks {
     private final LevelChunk chunk;
@@ -91,9 +87,8 @@ public final class FabricChunkGet extends CharGetBlocks {
     private Map<UUID, FaweCompoundTag> snapshotEntities;
     private boolean createCopy;
     /**
-     * Block entities and entities for a get without a pre-edit snapshot (a plain
-     * //copy, for instance): captured once on the server thread on first use and
-     * reused for this get's lifetime, which is one queue, i.e. one command.
+     * Block entities and entities of a get without a pre-edit snapshot, captured
+     * on the server thread on first use and reused for the lifetime of the get.
      */
     private volatile Map<BlockVector3, FaweCompoundTag> liveTileCapture;
     private volatile Map<UUID, FaweCompoundTag> liveEntityCapture;
@@ -102,9 +97,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                                  @Nullable Map<UUID, FaweCompoundTag> entities) {}
 
     /**
-     * {@code nmsState} is converted during collection on the FJ worker threads, so the
-     * main-thread apply loop never transmogs; {@code tile} spares it a per-block
-     * {@code tilePositions} lookup.
+     * {@code nmsState} is the Minecraft state, converted during collection;
+     * {@code tile} says whether the position receives a block entity.
      */
     private record PendingBlock(BlockPos pos, BlockState state,
             net.minecraft.world.level.block.state.BlockState nmsState, boolean tile) {}
@@ -130,16 +124,14 @@ public final class FabricChunkGet extends CharGetBlocks {
         this.snapshotEntities = snapshotEntities;
     }
 
-    // FAWE chunk-API convention: x/z are CHUNK-LOCAL (0..15) and y is WORLD.
-    // The NMS LevelChunk accessors want world coordinates, hence the base offsets.
+    // FAWE chunk API convention: x and z are chunk-local (0..15), y is a world
+    // coordinate. The LevelChunk accessors take world coordinates.
 
     @Override
     public char[] load(int layer) {
         char[] data = super.load(layer);
         if (snapshotBlocks != null) {
-            // The snapshot is authoritative: a null section means "air at capture time".
-            // Falling through to the live chunk here would read the post-edit state,
-            // which made large edits record "before == after" for formerly-air sections.
+            // The snapshot is authoritative: a null section means air at capture time.
             char[] snapshot = copySection(layer);
             if (snapshot != null) {
                 System.arraycopy(snapshot, 0, data, 0, 4096);
@@ -166,8 +158,7 @@ public final class FabricChunkGet extends CharGetBlocks {
     @Override
     public char[] loadIfPresent(int layer) {
         if (snapshotBlocks != null) {
-            // In snapshot mode a null section means "air at capture time", so it must
-            // not fall through to the live chunk (that would read post-edit state).
+            // A null section means air at capture time.
             return copySection(layer);
         }
         return super.loadIfPresent(layer);
@@ -207,10 +198,9 @@ public final class FabricChunkGet extends CharGetBlocks {
             // Most blocks carry no NBT; answering them never leaves this thread.
             return state.toBaseBlock();
         }
-        // Tile NBT always comes from a capture taken on the server thread: the pre-edit
-        // snapshot when there is one, otherwise a read capture cached for this get.
-        // Reading the live BlockEntity here would serialise server state off-thread, and
-        // EntityCreationType.IMMEDIATE would even create and register missing ones.
+        // Tile NBT always comes from a capture taken on the server thread: the
+        // pre-edit snapshot when there is one, otherwise a read capture cached
+        // for this get.
         FaweCompoundTag tag = readTiles().get(BlockVector3.at(baseX() + x, y, baseZ() + z));
         return tag != null ? state.toBaseBlock(LazyReference.from(tag::linTag)) : state.toBaseBlock();
     }
@@ -275,8 +265,8 @@ public final class FabricChunkGet extends CharGetBlocks {
     ) {
         java.util.UUID actor = currentActorUuid();
         boolean async = EditModeRegistry.isAsync(actor);
-        // OPAC claims: a player may only edit chunks they have access to; FAWE aborts
-        // the whole edit with NO_REGION and tells the player.
+        // A player may only edit a chunk that Open Parties and Claims lets them
+        // access; otherwise the whole edit is aborted with NO_REGION.
         if (actor != null && !com.sk89q.worldedit.fabric.internal.OpacGuard.allows(
                 (net.minecraft.server.level.ServerLevel) chunk.getLevel(),
                 actor, baseX() >> 4, baseZ() >> 4)) {
@@ -285,15 +275,14 @@ public final class FabricChunkGet extends CharGetBlocks {
                             "fawe.cancel.reason.no.region"),
                     com.fastasyncworldedit.core.internal.exception.FaweException.Type.NO_REGION);
         }
-        // 26.x client sync only happens in ServerLevel.setBlock (block + BE data +
-        // light + neighbor flags) — direct LevelChunk writes never notify clients.
-        // All application therefore runs on the server thread through that entry.
+        // Clients are only synced through ServerLevel.setBlock, so every apply
+        // runs on the server thread.
         int flags = async ? 2 : 3; // 2 = send to clients, 3 = + neighbor updates
         int minSection = set.getMinSectionPosition();
         int maxSection = set.getMaxSectionPosition();
 
-        // IChunkSet is pooled and reset as soon as call() returns. Everything the
-        // server task needs must be copied out while we are still on the queue thread.
+        // IChunkSet is pooled and reset as soon as call() returns, so everything
+        // the server task needs is copied out here.
         List<PendingTile> pendingTiles = new ArrayList<>();
         for (Map.Entry<BlockVector3, FaweCompoundTag> entry : set.tiles().entrySet()) {
             BlockVector3 pos = entry.getKey();
@@ -301,8 +290,7 @@ public final class FabricChunkGet extends CharGetBlocks {
                     new BlockPos(baseX() + pos.x(), pos.y(), baseZ() + pos.z()),
                     entry.getValue()));
         }
-        // tile positions are known before collection, which resolves both the transmog
-        // and the tile flag off the main thread
+        // Positions that receive a block entity.
         Set<BlockPos> tilePositions = new HashSet<>();
         for (PendingTile tile : pendingTiles) {
             tilePositions.add(tile.pos());
@@ -319,9 +307,9 @@ public final class FabricChunkGet extends CharGetBlocks {
                         int worldY = sectionY + y;
                         // IChunkSet uses chunk-local x/z; y is world.
                         BlockState state = set.getBlock(x, worldY, z);
-                        // Untouched slots are filled with the __RESERVED__ sentinel ordinal (0) —
-                        // distinct from explicitly written air (ordinal 1), so air writes are
-                        // preserved. Only skip the sentinel.
+                        // Untouched slots hold the __RESERVED__ sentinel (ordinal 0), which
+                        // is not the same as explicitly written air. Only the sentinel is
+                        // skipped.
                         if (state == null
                                 || state.getOrdinal() == BlockTypesCache.ReservedIDs.__RESERVED__) {
                             continue;
@@ -347,10 +335,10 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 BiomeType[] faweArr = biomes[offset];
                 int sectionY = layer << 4;
-                // slots are indexed as FAWE's setBiome writes them,
-                //   (y & 12) << 2 | (z & 12) | ((x & 12) >> 2), i.e. qy * 16 + qz * 4 + qx;
+                // The slots are indexed as FAWE's setBiome writes them,
+                //   (y & 12) << 2 | (z & 12) | ((x & 12) >> 2), i.e. qy * 16 + qz * 4 + qx.
                 // CharSetBlocks.getBiomeType reads with a different formula, so the array
-                // is indexed directly here rather than read back through the set.
+                // is indexed directly.
                 for (int qy = 0; qy < 4; qy++) {
                     for (int qz = 0; qz < 4; qz++) {
                         for (int qx = 0; qx < 4; qx++) {
@@ -386,20 +374,18 @@ public final class FabricChunkGet extends CharGetBlocks {
             Set<UUID> applyRemoves = Set.copyOf(entityRemoves);
             CompletableFuture<Void> applied = new CompletableFuture<>();
             Runnable apply = () -> {
-                // stages are isolated: a failing stage no longer swallows the rest,
-                // and the log names it
+                // Each stage is applied on its own, so a failing one does not stop
+                // the rest; the log names the stage.
                 var log = com.sk89q.worldedit.internal.util.LogManagerCompat.getLogger();
-                // Re-resolve the chunk at apply time. A deferred apply can outlive the
-                // ticket that loaded it (TicketType.UNKNOWN expires after one tick), and
-                // writing into a detached LevelChunk silently loses the edit. If the
-                // chunk unloaded, the server reloads it here and the edit lands on the
-                // authoritative instance, which is then saved normally.
+                // Resolve the chunk again at apply time: a deferred apply can outlive
+                // the ticket that loaded its chunk, in which case the server reloads
+                // the chunk here and the edit lands on the live instance.
                 LevelChunk liveChunk = level.getChunk(chunk.getPos().x(), chunk.getPos().z());
                 try {
                     if (async) {
-                        // fast path: write the section palette instead of ServerLevel.setBlock,
-                        // so a block costs a palette write plus heightmap updates, and clients
-                        // get one full chunk packet at tick end
+                        // Async mode writes the section palette directly instead of
+                        // calling ServerLevel.setBlock; clients get one full chunk packet
+                        // at tick end.
                         LevelChunkSection section = null;
                         int sectionIndex = Integer.MIN_VALUE;
                         // heightmap instances are fixed per chunk, resolve them once
@@ -416,9 +402,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                         liveChunk.markUnsaved();
                     } else {
                         for (PendingBlock p : applyBlocks) {
-                            // Clearing a tile container before placing its replacement can
-                            // wipe the shared inventory of a double chest. The NBT applied
-                            // below is authoritative for tile blocks.
+                            // Tile blocks keep their container; the NBT applied below is
+                            // authoritative for them.
                             if (!tilePositions.contains(p.pos())) {
                                 clearContainer(level, p.pos());
                             }
@@ -445,8 +430,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 try {
                     if (async) {
-                        // direct writes send no per-block packets; the tick-end chunk resend
-                        // runs after this tick's light queue, so it carries the edited light
+                        // Direct writes send no per-block packets; the chunk is re-sent
+                        // at the end of the tick, after the light queue.
                         ChunkPackets.queueChunkResend(liveChunk);
                     }
                     if (finalize != null) {
@@ -457,11 +442,9 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
                 applied.complete(null);
             };
-            // Registered before it is scheduled: the next command drains whatever is
-            // still pending, so //set 0 followed by //stack 2 in the same tick reads
-            // the applied chunk instead of the pre-edit blocks. Off-thread applies are
-            // run by the start-of-tick handler, inside a time budget, so a large //undo
-            // cannot stall a single server tick.
+            // The task is registered before it is scheduled, so the next command
+            // drains whatever is still pending. Applies from another thread are
+            // run by the start-of-tick handler, within a time budget.
             Runnable task = com.sk89q.worldedit.fabric.internal.FabricPendingApplies.register(level, apply);
             if (level.getServer().isSameThread()) {
                 task.run();
@@ -479,9 +462,8 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     /**
-     * Plain blocks first, block-entity blocks last: supports must exist before
-     * signs and hanging signs are placed, or their neighbour update pops the sign
-     * off again.
+     * Orders the blocks so that plain blocks come first and blocks with a block
+     * entity last: a support is in place before the sign that needs it.
      */
     private static List<PendingBlock> orderPlainBeforeTiled(List<PendingBlock> pending, Set<BlockPos> tilePositions) {
         List<PendingBlock> plainBlocks = new ArrayList<>(pending.size());
@@ -500,15 +482,13 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     /**
-     * Writes the section palette directly and replays the minimal subset of the
-     * vanilla {@code LevelChunk.setBlockState} side effects a large edit needs, in
-     * vanilla order: heightmap updates, section emptiness change (light and client
-     * render), light check on changed light properties, block entity removal and
-     * creation.
+     * Writes the section palette directly and replays the side effects of the
+     * vanilla {@code LevelChunk.setBlockState} that a large edit needs, in
+     * vanilla order: heightmap updates, section emptiness change, light check
+     * on changed light properties, block entity removal and creation.
      *
-     * <p>onPlace, neighbour updates, POI and affectNeighborsAfterRemoval are skipped:
-     * async edits never resolve physics. Clients are synced by the tick-end chunk
-     * resend, not per block.
+     * <p>onPlace, neighbour updates, POI and affectNeighborsAfterRemoval are
+     * skipped. Clients are synced by the tick-end chunk resend.</p>
      */
     private static void applyBlockDirect(ServerLevel level, LevelChunk chunk,
             LevelChunkSection section, List<Heightmap> heightmaps, PendingBlock p) {
@@ -544,8 +524,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 }
             }
         } else if (old != null && old.hasBlockEntity()) {
-            // a block entity replaced by a plain block (chest to stone): clear the shared
-            // inventory first; tile targets skip this, the NBT applied later is authoritative
+            // A block entity replaced by a plain block: its container is cleared
+            // first, unless the position receives new tile NBT below.
             if (!p.tile()) {
                 clearContainerStatic(level, pos);
             }
@@ -579,9 +559,8 @@ public final class FabricChunkGet extends CharGetBlocks {
                 log.warn("[FAWE-TILE] {} 无 BE 可加载（目标方块缺失？）", pending.pos());
                 continue;
             }
-            // A fresh native tag per block entity: CompoundTag is mutable, and a block
-            // entity (modded ones especially) may keep sub-tags of its input, so one
-            // shared instance would alias state between every tile pasted from it.
+            // A fresh native tag per block entity: CompoundTag is mutable, and a
+            // block entity may keep parts of its input.
             var nativeTag = NBTConverter.toNative(pending.tag().linTag());
             // Collector records what loadWithComponents dropped and why (DISCARDING is silent)
             var problems = new ProblemReporter.Collector();
@@ -627,8 +606,8 @@ public final class FabricChunkGet extends CharGetBlocks {
         }
         for (FaweCompoundTag tag : entities) {
             net.minecraft.nbt.CompoundTag nativeTag = NBTConverter.toNative(tag.linTag());
-            // Paste/edit sets get a fresh identity. Undo/redo restores use
-            // World.createEntity(location, state, uuid) instead of this path.
+            // Pasted entities get a fresh identity. Undo and redo restore the
+            // original UUID through World.createEntity instead of this path.
             nativeTag.remove("UUID");
             nativeTag.remove("UUIDMost");
             nativeTag.remove("UUIDLeast");
@@ -664,9 +643,9 @@ public final class FabricChunkGet extends CharGetBlocks {
 
     @Override
     public Set<Entity> getFullEntities() {
-        // The entity section storage is server-thread state, so the chunk's entities
-        // are collected there. The wrappers stay live because callers may remove()
-        // them (//cut -e); FabricEntity.getState() on them is the caller's concern.
+        // The entity sections are server-thread state, so the entities of the
+        // chunk are collected on the server thread. The wrappers stay live
+        // because callers may remove() them (//cut -e).
         List<net.minecraft.world.entity.Entity> nmsEntities = onServerThread("entity list", this::chunkEntities);
         Set<Entity> result = new HashSet<>();
         for (var nmsEntity : nmsEntities) {
@@ -706,16 +685,16 @@ public final class FabricChunkGet extends CharGetBlocks {
             if (snapshotBiomes == null) {
                 snapshotBiomes = captureBiomes();
             }
-            // Clipboard reads also use this snapshot. The history toggles must
-            // not decide what copy/paste can see, or //copy silently loses tiles.
+            // The snapshot also serves clipboard reads, so tiles are captured
+            // unless tile operations are off, whatever the history settings.
             if (!tileOperationsEnabled()) {
                 snapshotTiles = Collections.emptyMap();
             }
             boolean needTiles = snapshotTiles == null;
             boolean needEntities = snapshotEntities == null;
             if (needTiles || needEntities) {
-                // Block entities and entities are server-thread state: capture both in
-                // one hop instead of serialising entities on FAWE's queue thread.
+                // Block entities and entities are server-thread state; both are
+                // captured in one hop.
                 ServerCapture capture = onServerThread("pre-edit snapshot", () -> new ServerCapture(
                         needTiles ? captureTilesNow() : null,
                         needEntities ? captureEntitiesNow() : null));
@@ -755,18 +734,13 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     /**
-     * Returns the immutable pre-edit snapshot captured by {@link #setCreateCopy(boolean)}.
-     *
-     * <p>FAWE calls this from {@code ChunkHolder}'s post-processor. The default
-     * {@link IChunkGet#getCopy(int)} returns {@code null}, which is what made
-     * {@code AbstractChangeSet.processSet} fail on {@code get.tiles()}.</p>
+     * Returns the pre-edit snapshot captured by {@link #setCreateCopy(boolean)}.
+     * FAWE calls this from {@code ChunkHolder}'s post-processor.
      */
     @Override
     public IChunkGet getCopy(int key) {
         if (snapshotBlocks == null) {
-            // Fallback for callers that did not request a copy first. This is
-            // still better than returning null, but history should call
-            // setCreateCopy(true) before applying the chunk.
+            // Fallback for callers that did not request a copy first.
             snapshotBlocks = captureBlocks();
             snapshotBiomes = captureBiomes();
             boolean tiles = tileOperationsEnabled();
@@ -830,14 +804,11 @@ public final class FabricChunkGet extends CharGetBlocks {
     }
 
     /**
-     * Runs {@code task} on the server thread and waits for it. LevelChunk's block
-     * entity map and the entity sections are server-thread state, and FAWE reaches
-     * this class from its queue threads, so captures hop instead of reading live
-     * state off-thread.
+     * Runs {@code task} on the server thread and waits for it. LevelChunk's
+     * block entity map and the entity sections are server-thread state, so
+     * captures made from FAWE's queue threads hop to the server thread.
      *
-     * <p>A capture that cannot complete fails the operation. Returning an empty
-     * result instead would silently drop every tile and entity from copy, paste and
-     * history (empty chests on paste, containers not restored on undo).</p>
+     * <p>A capture that cannot complete fails the operation.</p>
      */
     private <T> T onServerThread(String what, java.util.function.Supplier<T> task) {
         net.minecraft.server.MinecraftServer server = chunk.getLevel().getServer();
@@ -915,8 +886,7 @@ public final class FabricChunkGet extends CharGetBlocks {
         TagValueOutput output = TagValueOutput.createWithContext(
                 ProblemReporter.DISCARDING, chunk.getLevel().registryAccess());
         blockEntity.saveWithId(output);
-        // Copy/paste and history see many identical signs/chests. Share the
-        // immutable NBT object through the bounded process-wide interner.
+        // Identical tags are shared through the process-wide interner.
         return com.sk89q.worldedit.fabric.internal.NbtInterner.internFawe(output.buildResult());
     }
 
